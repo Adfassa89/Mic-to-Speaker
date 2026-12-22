@@ -34,21 +34,26 @@ public class LiveAudioTests(ITestOutputHelper output)
     }
 
     /// <summary>Plays a tone until Discord's side of the cable hears it. Returns the delay in ms.</summary>
-    static double PlayUntilHeard(AudioEngine engine, out float loudest)
+    double PlayUntilHeard(AudioEngine engine, out float loudest)
     {
         float peak = 0;
-        long heardAt = 0;
+        long heardAt = 0, opened = Stopwatch.GetTimestamp(), lastLoud = 0;
         using var device = CableOutput();
         using var mic = new MicCapture(device, Format, 20, s =>
         {
             foreach (float x in s)
             {
                 peak = Math.Max(peak, Math.Abs(x));
+                if (Math.Abs(x) > 0.05f) lastLoud = Stopwatch.GetTimestamp();
                 if (heardAt == 0 && Math.Abs(x) > 0.05f) heardAt = Stopwatch.GetTimestamp();
             }
         }, () => { });
-        Thread.Sleep(500);
-        Assert.Equal(0, heardAt); // silent before the key press
+        Thread.Sleep(500); // after a cut-off the cable first gives out what was left inside it
+        output.WriteLine(lastLoud == 0 ? "No leftover sound" : $"Leftover sound for {Stopwatch.GetElapsedTime(opened, lastLoud).TotalMilliseconds:0} ms");
+        heardAt = 0;
+        peak = 0;
+        Thread.Sleep(1000);
+        Assert.Equal(0, heardAt); // silent before the key press, so no earlier sound is still playing
         long start = Stopwatch.GetTimestamp();
         engine.Play("tone", Tone(0.5));
         SpinWait.SpinUntil(() => !engine.IsPlaying, 5000);
