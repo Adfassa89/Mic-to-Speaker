@@ -8,7 +8,6 @@
     <ApplicationIcon>Assets/icon.ico</ApplicationIcon>
     <NoWarn>$(NoWarn);WPF0001</NoWarn>
     <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
-    <DebugType>embedded</DebugType>
   </PropertyGroup>
   <ItemGroup>
     <Using Include="System.IO" />
