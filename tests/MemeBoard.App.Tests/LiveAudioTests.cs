@@ -6,7 +6,7 @@ using Xunit.Abstractions;
 
 /// <summary>
 /// Sends real sound through a real VB-Cable. Runs only where MEMEBOARD_LIVE_AUDIO=1,
-/// which is a GitHub machine that has VB-Cable and may switch it off and on.
+/// which is a GitHub machine that has VB-Cable and may stop Windows audio.
 /// </summary>
 public class LiveAudioTests(ITestOutputHelper output)
 {
@@ -22,15 +22,15 @@ public class LiveAudioTests(ITestOutputHelper output)
         return e.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active).First(d => Devices.IsVirtualCable(d.FriendlyName));
     }
 
-    void SwitchCable(string verb)
+    void SwitchWindowsAudio(string verb)
     {
-        string script = "$d = Get-PnpDevice -Class MEDIA -FriendlyName '*VB-Audio*'; "
-            + $"foreach ($x in $d) {{ pnputil /{verb}-device $x.InstanceId {(verb == "disable" ? "/force" : "")}; $c = $LASTEXITCODE }}; exit $c";
+        // The cable itself cannot be removed while in use, but without this service every open device dies.
+        string script = $"$ErrorActionPreference = 'Stop'; {verb}-Service audiosrv{(verb == "Stop" ? " -Force" : "")}";
         using var p = Process.Start(new ProcessStartInfo("powershell", ["-NoProfile", "-Command", script]) { RedirectStandardOutput = true, RedirectStandardError = true })!;
         string text = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
         p.WaitForExit();
         output.WriteLine($"{verb}: exit {p.ExitCode} {text}");
-        Assert.True(p.ExitCode == 0, $"Could not {verb} the cable: {text}");
+        Assert.True(p.ExitCode == 0, $"Could not {verb} Windows audio: {text}");
     }
 
     /// <summary>Plays a tone until Discord's side of the cable hears it. Returns the delay in ms.</summary>
@@ -59,7 +59,7 @@ public class LiveAudioTests(ITestOutputHelper output)
     }
 
     [Fact]
-    public void MemeReachesTheVirtualMicrophoneAndSurvivesUnplugging()
+    public void MemeReachesTheVirtualMicrophoneAndSurvivesLosingEveryDevice()
     {
         if (Off) return;
         using var engine = new AudioEngine { MemeVolume = 1f };
@@ -72,20 +72,20 @@ public class LiveAudioTests(ITestOutputHelper output)
         Assert.InRange(loudest, 0.3f, 0.7f);
         Assert.InRange(delay, 0, 250);
 
-        // "Unplug" everything while recording and playing.
+        // Lose every device while recording and playing.
         int ended = 0;
         var device = CableOutput();
         var mic = new MicCapture(device, Format, 20, _ => { }, () => Interlocked.Increment(ref ended));
         engine.Play("tone", Tone(20));
         Thread.Sleep(500);
-        SwitchCable("disable");
+        SwitchWindowsAudio("Stop");
         Assert.True(SpinWait.SpinUntil(() => ended == 1, 10_000), "The recording did not notice.");
         Assert.True(SpinWait.SpinUntil(() => engine.State == EngineState.NoCable, 10_000), $"State is {engine.State}.");
         Assert.True(SpinWait.SpinUntil(() => !engine.IsPlaying, 5_000), "The sound got stuck.");
         mic.Dispose();
         device.Dispose();
 
-        SwitchCable("enable");
+        SwitchWindowsAudio("Start");
         Assert.True(SpinWait.SpinUntil(() => engine.State != EngineState.NoCable, 20_000), "The cable did not come back.");
         Thread.Sleep(3000);
         output.WriteLine($"After replug: delay {PlayUntilHeard(engine, out _):0} ms");
