@@ -54,3 +54,12 @@ jobs:
         with: { name: MemeBoard, path: publish/MemeBoard.exe }
       - uses: actions/upload-artifact@v4
         with: { name: window-picture, path: window.png }
+      - name: Show picture in log (temporary)
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Drawing
+          $i = [System.Drawing.Image]::FromFile("$pwd/window.png")
+          $b = New-Object System.Drawing.Bitmap $i, ([int]($i.Width * 0.6)), ([int]($i.Height * 0.6))
+          $b.Save("$pwd/s.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
+          $t = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd/s.jpg"))
+          for ($n = 0; $n -lt $t.Length; $n += 1000) { "PIC:" + $t.Substring($n, [Math]::Min(1000, $t.Length - $n)) }
