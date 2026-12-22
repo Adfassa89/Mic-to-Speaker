@@ -46,6 +46,14 @@ jobs:
           Start-Service audiosrv
           $p = Start-Process cable/VBCABLE_Setup_x64.exe -ArgumentList '-i','-h' -PassThru
           if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'VB-Cable setup did not finish.' }
+          foreach ($root in 'HKLM:', 'HKCU:') {
+            foreach ($key in 'microphone', 'microphone\NonPackaged') {
+              $path = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$key"
+              New-Item $path -Force -ErrorAction SilentlyContinue | Out-Null
+              Set-ItemProperty $path Value Allow
+            }
+          }
+          Restart-Service camsvc -Force -ErrorAction SilentlyContinue
           Start-Sleep 5
           Get-PnpDevice -Class MEDIA, AudioEndpoint | Format-Table Status, FriendlyName
       - run: dotnet test tests/MemeBoard.App.Tests --filter LiveAudio --logger "console;verbosity=detailed"
@@ -77,12 +85,3 @@ jobs:
         with: { name: MemeBoard, path: publish/MemeBoard.exe }
       - uses: actions/upload-artifact@v4
         with: { name: window-picture, path: window.png }
-      - name: Show picture in log (temporary)
-        shell: pwsh
-        run: |
-          Add-Type -AssemblyName System.Drawing
-          $i = [System.Drawing.Image]::FromFile("$pwd/window.png")
-          $b = New-Object System.Drawing.Bitmap $i, ([int]($i.Width * 0.6)), ([int]($i.Height * 0.6))
-          $b.Save("$pwd/s.jpg", [System.Drawing.Imaging.ImageFormat]::Jpeg)
-          $t = [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd/s.jpg"))
-          for ($n = 0; $n -lt $t.Length; $n += 1000) { "PIC:" + $t.Substring($n, [Math]::Min(1000, $t.Length - $n)) }
