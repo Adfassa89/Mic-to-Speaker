@@ -6,7 +6,7 @@
 
 **Architecture:** `MemeBoard.Core` holds all platform-free logic (mixing, mic buffering, library, settings) and is tested on Linux. `MemeBoard.App` is a thin WPF layer for Windows audio, keys and the window. GitHub Actions builds, tests and smoke-tests it on Windows.
 
-**Tech Stack:** C# / .NET 10, WPF, NAudio 2.2.1, xunit 2.9.3, Python + espeak-ng (only to generate sounds), GitHub Actions `windows-latest`.
+**Tech Stack:** C# / .NET 10, WPF, NAudio 2.2.1, NAudio.Vorbis 1.5.0 (OGG), xunit 2.9.3, Python + espeak-ng (only to generate sounds), GitHub Actions `windows-latest`.
 
 **Spec:** `docs/superpowers/specs/2026-12-22-meme-soundboard-design.md`
 
@@ -19,6 +19,8 @@
 - No network access by the app.
 - Every on-screen message is plain English and says what to do next.
 - Sounds longer than 60 seconds are refused.
+- Supported extensions, any letter case: `.mp3 .wav .m4a .aac .wma .flac .ogg`.
+- The app never changes, moves or deletes files in the user's chosen folder.
 
 ## Review Focus
 
@@ -32,7 +34,7 @@
 
 ```
 MemeBoard.sln
-src/MemeBoard.Core/   Mixer.cs  MicBuffer.cs  Models.cs  SoundLibrary.cs  HotKeyRouter.cs  SettingsStore.cs
+src/MemeBoard.Core/   Mixer.cs  MicBuffer.cs  Models.cs  SoundLibrary.cs  HotKeyRouter.cs  SettingsStore.cs  FolderScanner.cs
 src/MemeBoard.App/    App.xaml(.cs)  MainWindow.xaml(.cs)  AudioEngine.cs  Devices.cs  SoundLoader.cs
                       RawKeyListener.cs  TalkKey.cs  Assets/Sounds/*.wav
 tests/MemeBoard.Core.Tests/    tests/MemeBoard.App.Tests/ (Windows only)
@@ -69,9 +71,9 @@ tools/generate_sounds.py       .github/workflows/build.yml       README.md
 
 **Interfaces produced:**
 - `record struct HotKey(ushort ScanCode, bool Extended)`. Scan codes keep Num 1 the same with Num Lock on or off.
-- `record SoundEntry(string Id, string Name, string FileName, bool BuiltIn, HotKey? Key)`
-- `class AppSettings { List<SoundEntry> Sounds; List<string> RemovedBuiltIns; string? MicId, CableId, MonitorId; float MemeVolume = 0.7f; bool HearMemes = true; HotKey StopKey = new(0x52, false); bool HoldTalkKey; HotKey? TalkKey; }`
-- `class SoundLibrary(AppSettings s) { void MergeBuiltIns(IEnumerable<SoundEntry>); SoundEntry Add(string name, string fileName); void Rename(string id, string name); void Remove(string id); void Assign(string id, HotKey? key); }`
+- `record SoundEntry(string Id, string Name, string FileName, SoundSource Source, HotKey? Key) { [JsonIgnore] bool Missing; }` with `enum SoundSource { BuiltIn, Added, Folder }`. For `Folder`, `FileName` is the full path.
+- `class AppSettings { List<SoundEntry> Sounds; List<string> RemovedBuiltIns; string? SoundsFolder, MicId, CableId, MonitorId; float MemeVolume = 0.7f; bool HearMemes = true; HotKey StopKey = new(0x52, false); bool HoldTalkKey; HotKey? TalkKey; }`
+- `class SoundLibrary(AppSettings s) { void MergeBuiltIns(IEnumerable<SoundEntry>); SoundEntry Add(string name, string fileName); void Rename(string id, string name); void Remove(string id); void Assign(string id, HotKey? key); void SyncFolder(IReadOnlyList<string> fullPaths); }`
 - `class HotKeyRouter(AppSettings s) { bool Enabled; event Action<string>? PlayRequested; event Action? StopRequested; void KeyDown(HotKey k); void KeyUp(HotKey k); }`
 - `class SettingsStore(string folder) { AppSettings Load(); void Save(AppSettings s); }`
 
@@ -86,6 +88,26 @@ tools/generate_sounds.py       .github/workflows/build.yml       README.md
   - `DamagedSettingsFallBack`: a file containing `{oops` loads defaults and creates `settings.bad.json`.
 - [ ] **Step 2:** Run. Expected: FAIL.
 - [ ] **Step 3:** Implement. `Save` writes `settings.tmp`, then replaces the real file, so a crash cannot leave half a file.
+- [ ] **Step 4:** Run. Expected: PASS. Commit.
+
+### Task 2b: The user's own sounds folder
+
+**Files:** Create `FolderScanner.cs`, `FolderScannerTests.cs`; modify `SoundLibrary.cs`, `HotKeyRouter.cs` and their tests.
+
+**Interfaces produced:**
+- `class FolderScanner : IDisposable { static bool IsSupported(string path); static IReadOnlyList<string> Scan(string folder); void Watch(string? folder); event Action<IReadOnlyList<string>>? Changed; }`. Scans subfolders, skips unreadable ones, and returns sorted full paths. `Changed` fires on a background thread, 500 ms after the last file change.
+
+- [ ] **Step 1:** Write failing tests:
+  - `FindsSupportedFilesInSubfolders`: `a.mp3`, `B.WAV` and `sub/c.ogg` are found; `notes.txt` is not.
+  - `MissingFolderGivesEmptyList`: no exception, for example with an unplugged USB drive.
+  - `NewFileRaisesChanged` within 5 seconds.
+  - `SyncAddsFilesNamedWithoutExtension`: `C:\memes\bruh.mp3` is listed as "bruh".
+  - `SyncKeepsKeysAndNames`: a second sync leaves a renamed, keyed entry unchanged.
+  - `VanishedKeyedFileIsMissingThenReturns`: it is marked `Missing` with its key kept, then restored. An untouched vanished entry is dropped.
+  - `SyncLeavesOtherSourcesAlone`: built-in and added sounds are unchanged.
+  - `MissingSoundIsNotPlayed`: `HotKeyRouter` raises nothing for its key.
+- [ ] **Step 2:** Run. Expected: FAIL.
+- [ ] **Step 3:** Implement with `FileSystemWatcher`.
 - [ ] **Step 4:** Run. Expected: PASS. Commit.
 
 ### Task 3: Fifteen starter sounds
@@ -108,13 +130,14 @@ tools/generate_sounds.py       .github/workflows/build.yml       README.md
 
 - [ ] **Step 1:** Write failing tests:
   - `LoadsMp3AndWav`: a 1-second 44.1 kHz mono test file gives 96,000 samples, within 5%.
-  - `RejectsBrokenFile` and `RejectsEmptyFile`: message "This file isn't a sound I can play. Try an MP3 or WAV."
+  - `LoadsEverySupportedFormat`: one small ffmpeg-made test file per supported extension.
+  - `RejectsBrokenFile` and `RejectsEmptyFile`: message "This file isn't a sound I can play. Try an MP3, WAV, M4A, AAC, WMA, FLAC or OGG."
   - `RejectsOverlongFile`: message "This sound is longer than 60 seconds. Please use a shorter one."
   - `FailedImportLeavesFolderEmpty`.
   - `LoadsAllBuiltIns`: all 15 load.
 - [ ] **Step 2:** Add the workflow, run on pushes to `claude/**` and on manual start: run all tests; publish with `-r win-x64 --self-contained -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true`; upload artifact `MemeBoard`.
 - [ ] **Step 3:** Push. Expected: the Windows run fails on the new tests.
-- [ ] **Step 4:** Implement with `MediaFoundationReader` and NAudio resampling. Push. Expected: the run is green. Commit.
+- [ ] **Step 4:** Implement with `VorbisWaveReader` for `.ogg`, `MediaFoundationReader` for the rest, and NAudio resampling. Push. Expected: the run is green. Commit.
 
 ### Task 5: Live audio
 
@@ -149,6 +172,9 @@ tools/generate_sounds.py       .github/workflows/build.yml       README.md
 **Files:** Create `App.xaml(.cs)`, `MainWindow.xaml(.cs)`; modify the workflow.
 
 - [ ] **Step 1:** Build the approved layout: mic and cable pickers, ON/OFF, a scrolling grid of sound tiles (play, name, key box, right-click for rename, remove and clear key), "+ Add sound", drag and drop, meme volume, "I hear memes too", headphone picker, talk-key option, Stop all, and a voice level bar. Dark theme. Clicking a key box shows "Press a key..."; Esc cancels.
+  - Add a "My sounds folder" row with "Choose folder...", "Open folder" and the current path, a search box, and the filters All / Starter / My folder.
+  - Load keyed sounds at startup and when a key is assigned; load others on first play, off the UI thread. A file that fails to load shows its message on its tile.
+  - For a folder sound, "Remove" becomes "Clear key and name"; the file is never touched. If the folder is unavailable, show "I can't find your sounds folder. Reconnect the drive or choose another folder."
 - [ ] **Step 2:** Add setup guidance:
   - No VB-Cable: a banner with an "Open download page" button for `https://vb-audio.com/Cable/` and the text "Install it as administrator, restart your PC, then open MemeBoard again."
   - "Discord setup" button: Input Device "CABLE Output"; Noise Suppression "None"; turn off automatic input sensitivity and move the slider left; turn off Echo Cancellation; keep MemeBoard open while talking.
@@ -160,6 +186,6 @@ tools/generate_sounds.py       .github/workflows/build.yml       README.md
 
 **Files:** Create `README.md`.
 
-- [ ] **Step 1:** Write a step-by-step guide for a non-developer: download, the "Windows protected your PC" prompt, VB-Cable, Discord settings, first test, adding sounds, troubleshooting. Include: if Dota runs as administrator, MemeBoard must too.
-- [ ] **Step 2:** Give the user this checklist; automated tests cannot cover it: Discord's Mic Test plays back voice and memes; a hotkey works with Dota in front; no noticeable delay; the headset can be unplugged and reconnected; settings survive a restart.
+- [ ] **Step 1:** Write a step-by-step guide for a non-developer: download, the "Windows protected your PC" prompt, VB-Cable, Discord settings, first test, adding sounds, using your own folder, troubleshooting. Include: if Dota runs as administrator, MemeBoard must too.
+- [ ] **Step 2:** Give the user this checklist; automated tests cannot cover it: Discord's Mic Test plays back voice and memes; a hotkey works with Dota in front; no noticeable delay; the headset can be unplugged and reconnected; a file dropped into the chosen folder appears in the list and plays; settings survive a restart.
 - [ ] **Step 3:** Fix what the checklist finds. Commit.
