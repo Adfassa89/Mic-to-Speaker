@@ -90,7 +90,7 @@ tools/generate_sounds.py       .github/workflows/build.yml       README.md
 - [ ] **Step 3:** Implement. `Save` writes `settings.tmp`, then replaces the real file, so a crash cannot leave half a file.
 - [ ] **Step 4:** Run. Expected: PASS. Commit.
 
-### Task 2b: The user's own sounds folder
+### Task 9: The user's own sounds folder (do this right after Task 2)
 
 **Files:** Create `FolderScanner.cs`, `FolderScannerTests.cs`; modify `SoundLibrary.cs`, `HotKeyRouter.cs` and their tests.
 
