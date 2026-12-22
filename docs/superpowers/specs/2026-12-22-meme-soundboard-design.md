@@ -46,8 +46,11 @@ software developer.
 The user described outcomes, not technology, so this choice is the builder's.
 
 ## Builder's calls
-- Hotkeys use passive Windows key input (Raw Input): nothing is injected into
-  the game, and the key still reaches it.
+- Hotkeys use passive Windows key input (Raw Input), so the key still reaches
+  the game. The app sends a key press only if the talk-key option is turned on.
+- ON/OFF pauses memes and hotkeys only. The voice keeps passing through while
+  the app is open; closing the app silences the Discord microphone.
+- Sounds longer than 60 seconds are refused.
 - Sounds are decoded to memory when loaded, so playback starts immediately.
 - Pressing a sound's key again restarts it; different sounds can overlap.
 - The mix is limited so loud memes do not distort.
