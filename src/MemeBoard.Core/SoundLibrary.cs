@@ -62,6 +62,13 @@ public sealed class SoundLibrary(AppSettings settings)
         settings.TalkKey = key;
     }
 
+    public void SetStopKey(HotKey key)
+    {
+        if (key == settings.TalkKey) throw new InvalidOperationException("This key is already your talk key.");
+        FreeKey(key);
+        settings.StopKey = key;
+    }
+
     /// <summary>
     /// Makes the list match the user's folder. Files that vanished are kept as
     /// "missing" if the user gave them a key or a name, so nothing is lost.

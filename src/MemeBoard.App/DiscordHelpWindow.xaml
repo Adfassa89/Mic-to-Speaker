@@ -14,6 +14,6 @@
         </TextBlock>
         <TextBlock TextWrapping="Wrap" Margin="0,14,0,0">Press <Bold>Let's Check</Bold> under Mic Test, talk, and play a sound. You should hear both.</TextBlock>
         <TextBlock TextWrapping="Wrap" Margin="0,14,0,0" Foreground="{StaticResource Warn}">Keep MemeBoard open while you talk. If you close it, friends can't hear you until you change the Input Device back to your own microphone.</TextBlock>
-        <Button Content="Got it" IsDefault="True" IsCancel="True" HorizontalAlignment="Right" Padding="22,7" Margin="0,18,0,0" />
+        <Button Content="Got it" IsDefault="True" IsCancel="True" Click="OnClose" HorizontalAlignment="Right" Padding="22,7" Margin="0,18,0,0" />
     </StackPanel>
 </Window>

@@ -6,7 +6,7 @@ using NAudio.Wave;
 
 namespace MemeBoard.App;
 
-public enum EngineState { Reconnecting, Running, NoCable, NoMic }
+public enum EngineState { Reconnecting, Running, NoCable, NoMic, MicMissing, MicBlocked }
 
 /// <summary>
 /// Sends voice and memes to the virtual cable, and memes alone to the user's headphones.
@@ -42,7 +42,7 @@ public sealed class AudioEngine : IDisposable
     private volatile bool _stopping;
     private Link? _mic, _cable, _monitor; // changed by the supervisor only
     private volatile EngineState _state = EngineState.Reconnecting;
-    private volatile bool _cableIsOutput;
+    private volatile bool _cableIsOutput, _headphonesMissing;
     private volatile bool _hearMemes = true;
     private volatile float _level;
 
@@ -52,6 +52,9 @@ public sealed class AudioEngine : IDisposable
 
     /// <summary>True when Windows plays all PC sound into the cable, which friends would hear.</summary>
     public bool CableIsWindowsOutput => _cableIsOutput;
+
+    /// <summary>True when the user can't hear memes because the chosen headphones are not connected.</summary>
+    public bool HeadphonesMissing => _headphonesMissing;
 
     /// <summary>Raised on a background thread.</summary>
     public event Action? StateChanged;
@@ -136,22 +139,32 @@ public sealed class AudioEngine : IDisposable
         var defaultOutput = Devices.DefaultOutput();
 
         string? cable = Choose(w.CableId, allOutputs, null) ?? Devices.FindCable(allOutputs)?.Id;
-        string? mic = w.MicId is null ? Choose(null, mics, Devices.DefaultMic()) : Choose(w.MicId, mics, null);
+        string? mic = w.MicId is null ? Devices.PickMic(mics, Devices.DefaultMics())?.Id : Choose(w.MicId, mics, null);
         string? monitor = w.MonitorId is null ? Choose(null, outputs, defaultOutput) : Choose(w.MonitorId, outputs, null);
 
         // Voice must never go to the user's own speakers, so only a virtual cable is accepted.
         if (cable is not null && !allOutputs.Exists(d => d.Id == cable && Devices.IsVirtualCable(d.Name))) cable = null;
 
         Sync(ref _cable, cable, id => OpenOutput(id, _cableMix), _cableMix.StopAll);
-        Sync(ref _mic, mic, OpenMic, _voice.Clear);
+        var micProblem = Sync(ref _mic, mic, OpenMic, _voice.Clear);
         Sync(ref _monitor, monitor, id => OpenOutput(id, _monitorMix), _monitorMix.StopAll);
 
-        SetState(cable is null ? EngineState.NoCable
-            : mics.Count == 0 ? EngineState.NoMic
-            : _cable is null || _mic is null ? EngineState.Reconnecting
-            : EngineState.Running,
-            defaultOutput is not null && Devices.IsVirtualCable(defaultOutput.Name));
+        SetState(Decide(cable is not null, _cable is not null, mics.Count > 0, mic is not null, _mic is not null, IsBlocked(micProblem)),
+            cableIsOutput: defaultOutput is not null && Devices.IsVirtualCable(defaultOutput.Name),
+            headphonesMissing: monitor is null);
     }
+
+    /// <summary>The most important thing to tell the user.</summary>
+    public static EngineState Decide(bool cableFound, bool cableOpen, bool anyMic, bool micFound, bool micOpen, bool micBlocked) =>
+        !cableFound ? EngineState.NoCable
+        : !anyMic ? EngineState.NoMic
+        : !micFound ? EngineState.MicMissing
+        : micBlocked ? EngineState.MicBlocked
+        : cableOpen && micOpen ? EngineState.Running
+        : EngineState.Reconnecting;
+
+    /// <summary>Windows' privacy settings answer "access denied".</summary>
+    private static bool IsBlocked(Exception? e) => e is UnauthorizedAccessException || e?.HResult == unchecked((int)0x80070005);
 
     /// <summary>The wanted device if present, else the Windows default, else the first one.</summary>
     private static string? Choose(string? wantedId, List<AudioDevice> present, AudioDevice? windowsDefault)
@@ -161,15 +174,17 @@ public sealed class AudioEngine : IDisposable
         return (present.Find(d => d.Id == windowsDefault.Id) ?? present.FirstOrDefault())?.Id;
     }
 
-    private static void Sync(ref Link? link, string? deviceId, Func<string, Link> open, Action onClosed)
+    /// <summary>Opens or closes a device as needed. Returns why it could not be opened, if so.</summary>
+    private static Exception? Sync(ref Link? link, string? deviceId, Func<string, Link> open, Action onClosed)
     {
         if (link is not null && (link.Failed || link.DeviceId != deviceId)) Close(ref link);
         if (link is null) onClosed(); // also clears a sound that started just as the device closed
         if (link is null && deviceId is not null)
         {
             try { link = open(deviceId); }
-            catch (Exception e) { Debug.WriteLine(e); } // busy or just unplugged; tried again in two seconds
+            catch (Exception e) { return e; } // busy, blocked or just unplugged; tried again in two seconds
         }
+        return null;
     }
 
     private static void Close(ref Link? link)
@@ -203,19 +218,28 @@ public sealed class AudioEngine : IDisposable
     private Link OpenMic(string id)
     {
         var device = Devices.Open(id);
-        WasapiCapture? stream = null;
         try
         {
-            stream = new WasapiCapture(device, true, LatencyMs) { WaveFormat = Format };
-            var link = new Link(id, device, stream);
-            stream.RecordingStopped += (_, _) => Fail(link);
-            stream.DataAvailable += (_, e) => OnVoice(MemoryMarshal.Cast<byte, float>(e.Buffer.AsSpan(0, e.BytesRecorded)));
-            stream.StartRecording();
+            Link? link = null;
+            bool endedEarly = false;
+            var gate = new Lock();
+            var stream = new MicCapture(device, Format, LatencyMs, OnVoice, ended: () =>
+            {
+                lock (gate)
+                {
+                    endedEarly = true;
+                    if (link is not null) Fail(link);
+                }
+            });
+            lock (gate)
+            {
+                link = new Link(id, device, stream);
+                if (endedEarly) Fail(link);
+            }
             return link;
         }
         catch
         {
-            stream?.Dispose();
             device.Dispose();
             throw;
         }
@@ -235,11 +259,12 @@ public sealed class AudioEngine : IDisposable
         _wake.Set();
     }
 
-    private void SetState(EngineState state, bool cableIsOutput)
+    private void SetState(EngineState state, bool cableIsOutput, bool headphonesMissing)
     {
-        if (_state == state && _cableIsOutput == cableIsOutput) return;
+        if (_state == state && _cableIsOutput == cableIsOutput && _headphonesMissing == headphonesMissing) return;
         _state = state;
         _cableIsOutput = cableIsOutput;
+        _headphonesMissing = headphonesMissing;
         StateChanged?.Invoke();
     }
 

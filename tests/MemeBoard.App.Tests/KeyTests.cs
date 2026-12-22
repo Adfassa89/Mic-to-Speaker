@@ -39,6 +39,30 @@ public class KeyTests
     }
 
     [Fact]
+    public void TalkKeyStaysDownWhileTheUserHoldsIt()
+    {
+        var log = new List<(HotKey, bool)>();
+        var t = new TalkKey((k, down) => log.Add((k, down)));
+        t.UserDown(V);
+        t.Update(true, V);
+        t.Update(false, V); // the sound ended, the user is still talking
+        Assert.DoesNotContain((V, false), log);
+    }
+
+    [Fact]
+    public void TalkKeyIsPressedAgainIfTheUserLetsGoDuringASound()
+    {
+        var log = new List<(HotKey, bool)>();
+        var t = new TalkKey((k, down) => log.Add((k, down)));
+        t.UserDown(V);
+        t.Update(true, V);
+        t.UserUp(V);
+        Assert.Equal((V, true), log[^1]);
+        t.Update(false, V);
+        Assert.Equal((V, false), log[^1]);
+    }
+
+    [Fact]
     public void ReleaseAlwaysLetsGo()
     {
         var log = new List<(HotKey, bool)>();

@@ -48,7 +48,7 @@ Under **Mic Test**, press **Let's Check**, talk, and play a sound. You should he
 - Open MemeBoard before you join the voice channel, and **keep it open while you talk**. If you
   close it, friends can't hear you until you switch Discord's Input Device back to your own microphone.
 - **Num 1** to **Num 9** play the first nine sounds. **Num 0** stops everything.
-- To change a hotkey, click the key next to a sound and press the new one. Esc cancels.
+- To change a hotkey, click the key next to a sound (or next to STOP ALL) and press the new one. Esc cancels.
 - A hotkey also still does its normal job in Dota, so choose keys Dota doesn't use.
 - **Memes ON/OFF** pauses memes and hotkeys. Your voice keeps working.
 - **Hold my talk key** is only for push-to-talk users.
@@ -69,7 +69,8 @@ Under **Mic Test**, press **Let's Check**, talk, and play a sound. You should he
 | Friends hear you but not the memes | In Discord, set Noise Suppression to None and move the sensitivity slider left. |
 | Friends hear nothing | Discord's Input Device must be **CABLE Output**, and MemeBoard must be open. The green bar should move when you talk. |
 | Friends hear themselves | Windows is playing all sound into CABLE. Click the speaker icon near the clock and choose your headphones. |
-| Hotkeys don't work in Dota | If Dota or Steam runs as administrator, right-click MemeBoard and choose **Run as administrator** too. |
+| "Windows is blocking your microphone" | Click **Open privacy settings**, then allow desktop apps to use the microphone. |
+| Hotkeys don't work in Dota | If Dota or Steam runs as administrator, right-click MemeBoard and choose **Run as administrator** too. Dragging files in won't work then, so use **+ Add sound**. |
 | Bluetooth headset sounds muffled | This happens when Windows uses the headset's own microphone. Choose a different microphone in MemeBoard. |
 
 Your settings are in `%AppData%\MemeBoard`. Delete that folder to start fresh.

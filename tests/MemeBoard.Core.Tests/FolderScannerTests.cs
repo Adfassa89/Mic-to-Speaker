@@ -39,7 +39,7 @@ public class FolderScannerTests : IDisposable
     {
         using var s = new FolderScanner();
         var got = new TaskCompletionSource<IReadOnlyList<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        s.Changed += l => got.TrySetResult(l);
+        s.Changed += (folder, l) => { if (folder == _dir) got.TrySetResult(l); };
         s.Watch(_dir);
         var p = Touch("new.mp3");
         Assert.Equal([p], await got.Task.WaitAsync(TimeSpan.FromSeconds(5)));
@@ -51,7 +51,7 @@ public class FolderScannerTests : IDisposable
         var late = Path.Combine(_dir, "usb");
         using var s = new FolderScanner();
         var got = new TaskCompletionSource<IReadOnlyList<string>>(TaskCreationOptions.RunContinuationsAsynchronously);
-        s.Changed += l => { if (l.Count > 0) got.TrySetResult(l); };
+        s.Changed += (folder, l) => { if (folder == late && l.Count > 0) got.TrySetResult(l); };
         s.Watch(late);
         var p = Touch(Path.Combine("usb", "x.mp3"));
         Assert.Equal([p], await got.Task.WaitAsync(TimeSpan.FromSeconds(10)));

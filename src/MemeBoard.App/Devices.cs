@@ -23,7 +23,17 @@ public static class Devices
             .OrderByDescending(d => d.Name.StartsWith("CABLE Input", StringComparison.OrdinalIgnoreCase))
             .FirstOrDefault();
 
-    public static AudioDevice? DefaultMic() => Default(DataFlow.Capture, Role.Communications);
+    /// <summary>Windows' default microphones, the one for calls first.</summary>
+    public static List<AudioDevice> DefaultMics() =>
+        [.. new[] { Role.Communications, Role.Multimedia, Role.Console }.Select(r => Default(DataFlow.Capture, r)).OfType<AudioDevice>()];
+
+    /// <summary>Picks a microphone automatically. Never "Stereo Mix", which records the PC's own sound.</summary>
+    public static AudioDevice? PickMic(List<AudioDevice> mics, IEnumerable<AudioDevice> defaults)
+    {
+        var real = mics.FindAll(d => !d.Name.Contains("Stereo Mix", StringComparison.OrdinalIgnoreCase)
+                                     && !d.Name.Contains("What U Hear", StringComparison.OrdinalIgnoreCase));
+        return defaults.FirstOrDefault(real.Contains) ?? real.FirstOrDefault();
+    }
 
     public static AudioDevice? DefaultOutput() => Default(DataFlow.Render, Role.Multimedia);
 

@@ -19,8 +19,8 @@ public sealed class FolderScanner : IDisposable
 
     public FolderScanner() => _timer = new Timer(_ => OnTimer());
 
-    /// <summary>Raised on a background thread.</summary>
-    public event Action<IReadOnlyList<string>>? Changed;
+    /// <summary>Gives the folder and its files. Raised on a background thread.</summary>
+    public event Action<string, IReadOnlyList<string>>? Changed;
 
     public static bool IsSupported(string path) =>
         Extensions.Contains(Path.GetExtension(path), StringComparer.OrdinalIgnoreCase);
@@ -75,7 +75,7 @@ public sealed class FolderScanner : IDisposable
             else if (_watcher is null && exists) { TryStartWatcher(); report = _watcher is not null; }
             Schedule(Recheck);
         }
-        if (report) Changed?.Invoke(Scan(folder));
+        if (report) Changed?.Invoke(folder, Scan(folder));
     }
 
     private void OnFileEvent()

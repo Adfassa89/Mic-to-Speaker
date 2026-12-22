@@ -1,0 +1,90 @@
+using System.Diagnostics;
+using MemeBoard.App;
+using NAudio.CoreAudioApi;
+using NAudio.Wave;
+using Xunit.Abstractions;
+
+/// <summary>
+/// Sends real sound through a real VB-Cable. Runs only where MEMEBOARD_LIVE_AUDIO=1,
+/// which is a GitHub machine that has VB-Cable and may switch it off and on.
+/// </summary>
+public class LiveAudioTests(ITestOutputHelper output)
+{
+    static readonly WaveFormat Format = WaveFormat.CreateIeeeFloatWaveFormat(48000, 2);
+    static bool Off => Environment.GetEnvironmentVariable("MEMEBOARD_LIVE_AUDIO") != "1";
+
+    static float[] Tone(double seconds) =>
+        [.. Enumerable.Range(0, (int)(48000 * seconds)).SelectMany(i => { float x = 0.5f * MathF.Sin(i * 0.0576f); return new[] { x, x }; })];
+
+    static MMDevice CableOutput()
+    {
+        using var e = new MMDeviceEnumerator();
+        return e.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active).First(d => Devices.IsVirtualCable(d.FriendlyName));
+    }
+
+    static void SwitchCable(string verb)
+    {
+        var p = Process.Start(new ProcessStartInfo("pwsh",
+            $"-NoProfile -Command \"Get-PnpDevice -Class MEDIA -FriendlyName '*VB-Audio*' | {verb}-PnpDevice -Confirm:$false\"") { UseShellExecute = false })!;
+        Assert.True(p.WaitForExit(30_000));
+        Assert.Equal(0, p.ExitCode);
+    }
+
+    /// <summary>Plays a tone until Discord's side of the cable hears it. Returns the delay in ms.</summary>
+    static double PlayUntilHeard(AudioEngine engine, out float loudest)
+    {
+        float peak = 0;
+        long heardAt = 0;
+        using var device = CableOutput();
+        using var mic = new MicCapture(device, Format, 20, s =>
+        {
+            foreach (float x in s)
+            {
+                peak = Math.Max(peak, Math.Abs(x));
+                if (heardAt == 0 && Math.Abs(x) > 0.05f) heardAt = Stopwatch.GetTimestamp();
+            }
+        }, () => { });
+        Thread.Sleep(500);
+        Assert.Equal(0, heardAt); // silent before the key press
+        long start = Stopwatch.GetTimestamp();
+        engine.Play("tone", Tone(0.5));
+        SpinWait.SpinUntil(() => !engine.IsPlaying, 5000);
+        Thread.Sleep(300);
+        loudest = peak;
+        Assert.True(heardAt != 0, "Nothing came out of the cable.");
+        return Stopwatch.GetElapsedTime(start, heardAt).TotalMilliseconds;
+    }
+
+    [Fact]
+    public void MemeReachesTheVirtualMicrophoneAndSurvivesUnplugging()
+    {
+        if (Off) return;
+        using var engine = new AudioEngine { MemeVolume = 1f };
+        engine.Start(null, null, null);
+        Thread.Sleep(3000);
+        Assert.NotEqual(EngineState.NoCable, engine.State);
+
+        double delay = PlayUntilHeard(engine, out float loudest);
+        output.WriteLine($"Delay {delay:0} ms, loudest {loudest:0.00}");
+        Assert.InRange(loudest, 0.3f, 0.7f);
+        Assert.InRange(delay, 0, 250);
+
+        // "Unplug" everything while recording and playing.
+        int ended = 0;
+        var device = CableOutput();
+        var mic = new MicCapture(device, Format, 20, _ => { }, () => Interlocked.Increment(ref ended));
+        engine.Play("tone", Tone(20));
+        Thread.Sleep(500);
+        SwitchCable("Disable");
+        Assert.True(SpinWait.SpinUntil(() => ended == 1, 10_000), "The recording did not notice.");
+        Assert.True(SpinWait.SpinUntil(() => engine.State == EngineState.NoCable, 10_000), $"State is {engine.State}.");
+        Assert.True(SpinWait.SpinUntil(() => !engine.IsPlaying, 5_000), "The sound got stuck.");
+        mic.Dispose();
+        device.Dispose();
+
+        SwitchCable("Enable");
+        Assert.True(SpinWait.SpinUntil(() => engine.State != EngineState.NoCable, 20_000), "The cable did not come back.");
+        Thread.Sleep(3000);
+        output.WriteLine($"After replug: delay {PlayUntilHeard(engine, out _):0} ms");
+    }
+}

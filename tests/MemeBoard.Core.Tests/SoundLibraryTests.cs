@@ -49,6 +49,18 @@ public class SoundLibraryTests
     }
 
     [Fact]
+    public void StopKeyCanBeChanged()
+    {
+        _lib.MergeBuiltIns([BuiltIn("a", Num1)]);
+        _lib.SetTalkKey(Num2);
+        _lib.SetStopKey(Num1);
+        Assert.Equal(Num1, _s.StopKey);
+        Assert.Null(Get("a").Key);
+        var e = Assert.Throws<InvalidOperationException>(() => _lib.SetStopKey(Num2));
+        Assert.Equal("This key is already your talk key.", e.Message);
+    }
+
+    [Fact]
     public void MergeKeepsUserChanges()
     {
         SoundEntry[] builtIns = [BuiltIn("a", Num1), BuiltIn("b"), BuiltIn("c")];

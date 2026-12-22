@@ -27,6 +27,29 @@ jobs:
       - run: dotnet test tests/MemeBoard.Core.Tests
       - run: dotnet test tests/MemeBoard.App.Tests
 
+  test-live-audio:
+    runs-on: windows-latest
+    env: { MEMEBOARD_LIVE_AUDIO: 1 }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Install VB-Cable on this temporary machine
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip -OutFile cable.zip
+          Expand-Archive cable.zip cable
+          $store = New-Object System.Security.Cryptography.X509Certificates.X509Store 'TrustedPublisher', 'LocalMachine'
+          $store.Open('ReadWrite')
+          Get-ChildItem cable -Filter *.cat | ForEach-Object { $c = (Get-AuthenticodeSignature $_.FullName).SignerCertificate; if ($c) { $store.Add($c) } }
+          $store.Close()
+          Start-Service audiosrv
+          $p = Start-Process cable/VBCABLE_Setup_x64.exe -ArgumentList '-i','-h' -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'VB-Cable setup did not finish.' }
+          Start-Sleep 5
+          Get-PnpDevice -Class MEDIA, AudioEndpoint | Format-Table Status, FriendlyName
+      - run: dotnet test tests/MemeBoard.App.Tests --filter LiveAudio --logger "console;verbosity=detailed"
+
   build:
     runs-on: windows-latest
     steps:

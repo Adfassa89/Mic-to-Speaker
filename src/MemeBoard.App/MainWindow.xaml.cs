@@ -13,7 +13,7 @@ namespace MemeBoard.App;
 public partial class MainWindow : Window
 {
     private const string CableUrl = "https://vb-audio.com/Cable/";
-    private const string TalkKeyTarget = "talk-key";
+    private const string TalkKeyTarget = "talk-key", StopKeyTarget = "stop-key";
     private static readonly HotKey Escape = new(0x01, false);
     private static readonly AudioDevice Automatic = new("", "Automatic");
 
@@ -28,8 +28,9 @@ public partial class MainWindow : Window
     private readonly TalkKey _talkKey = new();
     private readonly Dictionary<string, SoundTile> _tiles = [];
     private readonly DispatcherTimer _tick, _saveSoon;
-    private string? _capturing; // the sound waiting for a key, or TalkKeyTarget
-    private bool _swallowKey; // the key just chosen is still held down
+    private readonly KeyCapture _capture = new(); // waits for a sound's key, or for one of the two targets above
+    private DiscordHelpWindow? _help;
+    private bool _renaming;
     private int _stopCount;
     private bool _loading = true;
 
@@ -46,8 +47,13 @@ public partial class MainWindow : Window
 
         _router.PlayRequested += Play;
         _router.StopRequested += StopAll;
+        _capture.Captured += OnCaptured;
         _engine.StateChanged += () => Dispatcher.BeginInvoke(ShowState);
-        _scanner.Changed += files => Dispatcher.BeginInvoke(() => OnFolderChanged(files));
+        _scanner.Changed += (folder, files) => Dispatcher.BeginInvoke(() =>
+        {
+            if (folder == _settings.SoundsFolder) OnFolderChanged(files);
+        });
+        AppDomain.CurrentDomain.UnhandledException += (_, _) => _talkKey.Release();
 
         _saveSoon = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(500) };
         _saveSoon.Tick += (_, _) => SaveNow();
@@ -57,7 +63,6 @@ public partial class MainWindow : Window
         Volume.Value = _settings.MemeVolume;
         Hear.IsChecked = _settings.HearMemes;
         HoldTalk.IsChecked = _settings.HoldTalkKey;
-        StopButton.Content = $"STOP ALL  [{KeyNames.Of(_settings.StopKey)}]";
         FillDevices();
         _loading = false;
 
@@ -76,11 +81,7 @@ public partial class MainWindow : Window
         base.OnSourceInitialized(e);
         var keys = new RawKeyListener((HwndSource)PresentationSource.FromVisual(this)!);
         keys.Down += OnKeyDownAnywhere;
-        keys.Up += key =>
-        {
-            _router.KeyUp(key);
-            _swallowKey = false;
-        };
+        keys.Up += OnKeyUpAnywhere;
     }
 
     protected override void OnClosed(EventArgs e)
@@ -151,29 +152,46 @@ public partial class MainWindow : Window
 
     private void OnKeyDownAnywhere(HotKey key)
     {
-        bool typing = IsActive && Keyboard.FocusedElement is TextBox;
-        _router.Enabled = OnOff.IsChecked == true && _capturing is null && !typing && OwnedWindows.Count == 0;
+        bool typing = _renaming || (IsActive && Keyboard.FocusedElement is TextBox);
+        _router.Enabled = OnOff.IsChecked == true && !_capture.SwallowsKeys && !typing;
+        _talkKey.UserDown(key);
         _router.KeyDown(key);
-        if (_capturing is not null && IsActive) FinishCapture(key);
+        _capture.KeyDown(key);
+    }
+
+    private void OnKeyUpAnywhere(HotKey key)
+    {
+        _talkKey.UserUp(key);
+        _router.KeyUp(key);
+        _capture.KeyUp(key);
     }
 
     private void BeginCapture(string target)
     {
-        _capturing = _capturing == target ? null : target;
-        Say(_capturing is null ? "" : "Press the key you want. Esc cancels.");
+        if (_capture.Target == target) _capture.Cancel();
+        else _capture.Begin(target);
+        Say(_capture.Target is null ? "" : "Press the key you want. Esc cancels.");
         ShowSounds();
     }
 
-    private void FinishCapture(HotKey key)
+    /// <summary>Leaving the window while choosing a key must not leave the hotkeys switched off.</summary>
+    protected override void OnDeactivated(EventArgs e)
     {
-        string target = _capturing!;
-        _capturing = null;
-        _swallowKey = true;
+        base.OnDeactivated(e);
+        if (_capture.Target is null) return;
+        _capture.Cancel();
+        Say("No key was chosen.");
+        ShowSounds();
+    }
+
+    private void OnCaptured(string target, HotKey key)
+    {
         if (key == Escape) Say("Cancelled.");
         else
             try
             {
                 if (target == TalkKeyTarget) _library.SetTalkKey(key);
+                else if (target == StopKeyTarget) _library.SetStopKey(key);
                 else _library.Assign(target, key);
                 Say($"{KeyNames.Of(key)} is set.");
                 if (Find(target) is { } sound) _ = LoadOrExplain(sound);
@@ -184,7 +202,7 @@ public partial class MainWindow : Window
     }
 
     /// <summary>Stops Space or Enter from also clicking a button while a key is being chosen.</summary>
-    private void OnPreviewKeyDown(object sender, KeyEventArgs e) => e.Handled = _capturing is not null || _swallowKey;
+    private void OnPreviewKeyDown(object sender, KeyEventArgs e) => e.Handled = _capture.SwallowsKeys;
 
     // ---- The list ----
 
@@ -201,7 +219,7 @@ public partial class MainWindow : Window
         foreach (var s in _settings.Sounds)
         {
             var tile = Tile(s.Id);
-            tile.Show(s, _capturing == s.Id);
+            tile.Show(s, _capture.Target == s.Id);
             bool wanted = !s.Missing
                 && (ShowAll.IsChecked == true || ShowStarter.IsChecked == true == (s.Source == SoundSource.BuiltIn))
                 && s.Name.Contains(search, StringComparison.CurrentCultureIgnoreCase);
@@ -215,7 +233,8 @@ public partial class MainWindow : Window
         EmptyText.Text = shown.Count > 0 ? ""
             : search.Length > 0 ? $"No sound is called “{search}”."
             : "No sounds here yet. Choose a folder with your audio files, or drop a file onto this window.";
-        TalkKeyButton.Content = _capturing == TalkKeyTarget ? "Press a key…" : _settings.TalkKey is { } k ? KeyNames.Of(k) : "Set key";
+        StopKeyButton.Content = _capture.Target == StopKeyTarget ? "Press a key…" : KeyNames.Of(_settings.StopKey);
+        TalkKeyButton.Content = _capture.Target == TalkKeyTarget ? "Press a key…" : _settings.TalkKey is { } k ? KeyNames.Of(k) : "Set key";
     }
 
     private static SoundTile TileOf(object sender) => (SoundTile)((FrameworkElement)sender).DataContext;
@@ -230,6 +249,8 @@ public partial class MainWindow : Window
 
     private void OnTalkKeyBox(object sender, RoutedEventArgs e) => BeginCapture(TalkKeyTarget);
 
+    private void OnStopKeyBox(object sender, RoutedEventArgs e) => BeginCapture(StopKeyTarget);
+
     private void OnFilter(object sender, RoutedEventArgs e)
     {
         if (!_loading) ShowSounds();
@@ -238,7 +259,10 @@ public partial class MainWindow : Window
     private void OnRename(object sender, RoutedEventArgs e)
     {
         var tile = TileOf(sender);
-        if (RenameWindow.Ask(this, tile.Name) is not { } name) return;
+        _renaming = true;
+        string? name = RenameWindow.Ask(this, tile.Name);
+        _renaming = false;
+        if (name is null) return;
         _library.Rename(tile.Id, name);
         Save();
         ShowSounds();
@@ -396,27 +420,49 @@ public partial class MainWindow : Window
     {
         var (text, colour) = _engine.State switch
         {
+            EngineState.Running when _engine.HeadphonesMissing => ("Friends hear you, but your headphones aren't connected", "Warn"),
             EngineState.Running => ("Ready: friends hear you and your memes", "Good"),
             EngineState.NoCable => ("Almost there: the virtual microphone is missing", "Warn"),
             EngineState.NoMic => ("No microphone found. Plug one in", "Warn"),
+            EngineState.MicMissing => ("Your microphone isn't connected. Plug it in or choose another", "Warn"),
+            EngineState.MicBlocked => ("Windows is blocking your microphone", "Warn"),
             _ => ("Connecting to your sound devices…", "Warn"),
         };
         StatusText.Text = text;
         Dot.Fill = (Brush)FindResource(colour);
 
-        bool noCable = _engine.State == EngineState.NoCable;
-        bool cableIsDefault = !noCable && _engine.CableIsWindowsOutput;
-        Banner.Visibility = noCable || cableIsDefault ? Visibility.Visible : Visibility.Collapsed;
-        BannerButton.Content = noCable ? "Open download page" : "Open sound settings";
-        BannerButton.Tag = noCable ? CableUrl : "ms-settings:sound";
-        BannerText.Text = noCable
-            ? "Discord needs a free virtual microphone called VB-Cable. Install it as administrator, restart your PC, then open MemeBoard again."
-            : "Windows is playing all PC sound into the virtual microphone, so friends may hear themselves. Set your headphones as the Windows output.";
+        (string Text, string Button, string Target)? help = _engine.State switch
+        {
+            EngineState.NoCable => ("Discord needs a free virtual microphone called VB-Cable. Install it as administrator, restart your PC, then open MemeBoard again.",
+                "Open download page", CableUrl),
+            EngineState.MicBlocked => ("In Windows' privacy settings, turn on Microphone access and “Let desktop apps access your microphone”.",
+                "Open privacy settings", "ms-settings:privacy-microphone"),
+            _ when _engine.CableIsWindowsOutput => ("Windows is playing all PC sound into the virtual microphone, so friends may hear themselves. Set your headphones as the Windows output.",
+                "Open sound settings", "ms-settings:sound"),
+            _ => null,
+        };
+        Banner.Visibility = help is null ? Visibility.Collapsed : Visibility.Visible;
+        if (help is not { } h) return;
+        BannerText.Text = h.Text;
+        BannerButton.Content = h.Button;
+        BannerButton.Tag = h.Target;
     }
 
     private void OnBannerButton(object sender, RoutedEventArgs e) => Open((string)BannerButton.Tag);
 
-    private void OnDiscordHelp(object sender, RoutedEventArgs e) => new DiscordHelpWindow { Owner = this }.ShowDialog();
+    private void OnDiscordHelp(object sender, RoutedEventArgs e) => ShowHelp();
+
+    /// <summary>Not a blocking dialog: its last step asks the user to play a sound.</summary>
+    private void ShowHelp()
+    {
+        if (_help is null)
+        {
+            _help = new DiscordHelpWindow { Owner = this };
+            _help.Closed += (_, _) => _help = null;
+            _help.Show();
+        }
+        _help.Activate();
+    }
 
     private void OnOnOff(object sender, RoutedEventArgs e)
     {
