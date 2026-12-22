@@ -22,12 +22,15 @@ public class LiveAudioTests(ITestOutputHelper output)
         return e.EnumerateAudioEndPoints(DataFlow.Capture, DeviceState.Active).First(d => Devices.IsVirtualCable(d.FriendlyName));
     }
 
-    static void SwitchCable(string verb)
+    void SwitchCable(string verb)
     {
-        var p = Process.Start(new ProcessStartInfo("pwsh",
-            $"-NoProfile -Command \"Get-PnpDevice -Class MEDIA -FriendlyName '*VB-Audio*' | {verb}-PnpDevice -Confirm:$false\"") { UseShellExecute = false })!;
-        Assert.True(p.WaitForExit(30_000));
-        Assert.Equal(0, p.ExitCode);
+        string script = "$d = Get-PnpDevice -Class MEDIA -FriendlyName '*VB-Audio*'; "
+            + $"foreach ($x in $d) {{ pnputil /{verb}-device $x.InstanceId {(verb == "disable" ? "/force" : "")}; $c = $LASTEXITCODE }}; exit $c";
+        using var p = Process.Start(new ProcessStartInfo("powershell", ["-NoProfile", "-Command", script]) { RedirectStandardOutput = true, RedirectStandardError = true })!;
+        string text = p.StandardOutput.ReadToEnd() + p.StandardError.ReadToEnd();
+        p.WaitForExit();
+        output.WriteLine($"{verb}: exit {p.ExitCode} {text}");
+        Assert.True(p.ExitCode == 0, $"Could not {verb} the cable: {text}");
     }
 
     /// <summary>Plays a tone until Discord's side of the cable hears it. Returns the delay in ms.</summary>
@@ -75,14 +78,14 @@ public class LiveAudioTests(ITestOutputHelper output)
         var mic = new MicCapture(device, Format, 20, _ => { }, () => Interlocked.Increment(ref ended));
         engine.Play("tone", Tone(20));
         Thread.Sleep(500);
-        SwitchCable("Disable");
+        SwitchCable("disable");
         Assert.True(SpinWait.SpinUntil(() => ended == 1, 10_000), "The recording did not notice.");
         Assert.True(SpinWait.SpinUntil(() => engine.State == EngineState.NoCable, 10_000), $"State is {engine.State}.");
         Assert.True(SpinWait.SpinUntil(() => !engine.IsPlaying, 5_000), "The sound got stuck.");
         mic.Dispose();
         device.Dispose();
 
-        SwitchCable("Enable");
+        SwitchCable("enable");
         Assert.True(SpinWait.SpinUntil(() => engine.State != EngineState.NoCable, 20_000), "The cable did not come back.");
         Thread.Sleep(3000);
         output.WriteLine($"After replug: delay {PlayUntilHeard(engine, out _):0} ms");
