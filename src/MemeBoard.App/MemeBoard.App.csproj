@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <AssemblyName>MemeBoard</AssemblyName>
+    <RootNamespace>MemeBoard.App</RootNamespace>
+    <ApplicationIcon>Assets/icon.ico</ApplicationIcon>
+    <NoWarn>$(NoWarn);WPF0001</NoWarn>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <DebugType>embedded</DebugType>
+  </PropertyGroup>
+  <ItemGroup>
+    <Using Include="System.IO" />
+    <PackageReference Include="NAudio.Core" Version="2.2.1" />
+    <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
+    <PackageReference Include="NAudio.Vorbis" Version="1.5.0" />
+    <ProjectReference Include="../MemeBoard.Core/MemeBoard.Core.csproj" />
+    <EmbeddedResource Include="Assets/Sounds/*.wav" LogicalName="%(Filename)" />
+    <Resource Include="Assets/icon.ico" />
+  </ItemGroup>
+</Project>

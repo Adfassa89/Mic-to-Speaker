@@ -1,0 +1,153 @@
+<Window x:Class="MemeBoard.App.MainWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="MemeBoard" Width="960" Height="760" MinWidth="820" MinHeight="600"
+        Background="{StaticResource Page}" Foreground="{StaticResource Ink}"
+        FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14"
+        AllowDrop="True" DragOver="OnDragOver" Drop="OnDrop" PreviewKeyDown="OnPreviewKeyDown">
+    <Grid x:Name="Root" Background="{StaticResource Page}">
+        <Grid Margin="20,16">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
+            <RowDefinition Height="Auto" />
+        </Grid.RowDefinitions>
+
+        <!-- Status -->
+        <DockPanel Grid.Row="0">
+            <ToggleButton x:Name="OnOff" DockPanel.Dock="Right" IsChecked="True" Width="120" Height="38" Margin="10,0,0,0"
+                          Click="OnOnOff" ToolTip="Turns memes and hotkeys on or off. Your voice keeps working either way." />
+            <Button DockPanel.Dock="Right" Content="Discord setup" Height="38" Padding="14,0" Click="OnDiscordHelp" />
+            <StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <Ellipse x:Name="Dot" Width="11" Height="11" Margin="0,3,9,0" VerticalAlignment="Center" />
+                    <TextBlock x:Name="StatusText" FontSize="19" FontWeight="SemiBold" AutomationProperties.LiveSetting="Polite" />
+                </StackPanel>
+                <TextBlock x:Name="Message" Foreground="{StaticResource Quiet}" TextTrimming="CharacterEllipsis" Margin="20,2,10,0" AutomationProperties.LiveSetting="Polite" />
+            </StackPanel>
+        </DockPanel>
+
+        <!-- Problem that needs the user -->
+        <Border x:Name="Banner" Grid.Row="1" Background="{StaticResource Warn}" CornerRadius="8" Padding="14,10" Margin="0,12,0,0" Visibility="Collapsed">
+            <DockPanel>
+                <Button x:Name="BannerButton" DockPanel.Dock="Right" Background="{StaticResource CapInk}" Foreground="White" Padding="14,7" Margin="14,0,0,0" Click="OnBannerButton" />
+                <TextBlock x:Name="BannerText" Foreground="{StaticResource CapInk}" TextWrapping="Wrap" VerticalAlignment="Center" />
+            </DockPanel>
+        </Border>
+
+        <!-- Devices -->
+        <Border Grid.Row="2" Background="{StaticResource Panel}" CornerRadius="10" Padding="16,12" Margin="0,14,0,0">
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition /><ColumnDefinition Width="14" /><ColumnDefinition /><ColumnDefinition Width="14" /><ColumnDefinition />
+                </Grid.ColumnDefinitions>
+                <StackPanel>
+                    <TextBlock Text="Your microphone" Foreground="{StaticResource Quiet}" FontSize="12" Margin="0,0,0,4" />
+                    <ComboBox x:Name="MicBox" DisplayMemberPath="Name" HorizontalAlignment="Stretch" DropDownOpened="OnDevicesOpened" SelectionChanged="OnDeviceChanged" AutomationProperties.Name="Your microphone" />
+                    <ProgressBar x:Name="VoiceBar" Height="4" Maximum="1" Margin="0,8,0,0" Foreground="{StaticResource Good}" AutomationProperties.Name="Voice level" />
+                </StackPanel>
+                <StackPanel Grid.Column="2">
+                    <TextBlock Text="Send to (for Discord)" Foreground="{StaticResource Quiet}" FontSize="12" Margin="0,0,0,4" />
+                    <ComboBox x:Name="CableBox" DisplayMemberPath="Name" HorizontalAlignment="Stretch" DropDownOpened="OnDevicesOpened" SelectionChanged="OnDeviceChanged" AutomationProperties.Name="Send to" />
+                </StackPanel>
+                <StackPanel Grid.Column="4">
+                    <TextBlock Text="Your headphones" Foreground="{StaticResource Quiet}" FontSize="12" Margin="0,0,0,4" />
+                    <ComboBox x:Name="MonitorBox" DisplayMemberPath="Name" HorizontalAlignment="Stretch" DropDownOpened="OnDevicesOpened" SelectionChanged="OnDeviceChanged" AutomationProperties.Name="Your headphones" />
+                </StackPanel>
+            </Grid>
+        </Border>
+
+        <!-- Folder and search -->
+        <Grid Grid.Row="3" Margin="0,14,0,10">
+            <Grid.RowDefinitions><RowDefinition Height="Auto" /><RowDefinition Height="10" /><RowDefinition Height="Auto" /></Grid.RowDefinitions>
+            <DockPanel>
+                <Button DockPanel.Dock="Right" Content="+ Add sound" Padding="14,6" Margin="8,0,0,0" Click="OnAddSound" />
+                <Button x:Name="OpenFolderButton" DockPanel.Dock="Right" Content="Open folder" Padding="14,6" Margin="8,0,0,0" Click="OnOpenFolder" />
+                <Button DockPanel.Dock="Right" Content="Choose folder…" Padding="14,6" Margin="8,0,0,0" Click="OnChooseFolder" />
+                <TextBlock VerticalAlignment="Center" TextTrimming="CharacterEllipsis">
+                    <Run Text="My sounds folder:" Foreground="{StaticResource Quiet}" /> <Run x:Name="FolderText" />
+                </TextBlock>
+            </DockPanel>
+            <DockPanel Grid.Row="2">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" Margin="12,0,0,0">
+                    <RadioButton x:Name="ShowAll" Content="All" IsChecked="True" Margin="6,0" Checked="OnFilter" />
+                    <RadioButton x:Name="ShowStarter" Content="Starter" Margin="6,0" Checked="OnFilter" />
+                    <RadioButton x:Name="ShowMine" Content="My sounds" Margin="6,0,0,0" Checked="OnFilter" />
+                </StackPanel>
+                <TextBlock Text="Search" Foreground="{StaticResource Quiet}" VerticalAlignment="Center" Margin="0,0,10,0" />
+                <TextBox x:Name="SearchBox" TextChanged="OnFilter" AutomationProperties.Name="Search sounds" />
+            </DockPanel>
+        </Grid>
+
+        <!-- Sounds: rows of three, so only the visible rows are created -->
+        <Grid Grid.Row="4">
+            <ItemsControl x:Name="Rows" Focusable="False" VirtualizingPanel.IsVirtualizing="True" VirtualizingPanel.VirtualizationMode="Recycling" VirtualizingPanel.ScrollUnit="Pixel">
+                <ItemsControl.Template>
+                    <ControlTemplate TargetType="ItemsControl">
+                        <ScrollViewer CanContentScroll="True" VerticalScrollBarVisibility="Auto" Focusable="False"><ItemsPresenter /></ScrollViewer>
+                    </ControlTemplate>
+                </ItemsControl.Template>
+                <ItemsControl.ItemsPanel><ItemsPanelTemplate><VirtualizingStackPanel /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate>
+                        <ItemsControl ItemsSource="{Binding}" Focusable="False" Margin="0,0,6,8">
+                            <ItemsControl.ItemsPanel><ItemsPanelTemplate><UniformGrid Columns="3" /></ItemsPanelTemplate></ItemsControl.ItemsPanel>
+                            <ItemsControl.ItemTemplate>
+                                <DataTemplate>
+                                    <Border Background="{StaticResource Tile}" CornerRadius="9" Margin="0,0,8,0" Height="62" VerticalAlignment="Top">
+                                        <Border.ContextMenu>
+                                            <ContextMenu>
+                                                <MenuItem Header="Rename…" Click="OnRename" />
+                                                <MenuItem Header="Clear key" Click="OnClearKey" />
+                                                <MenuItem Header="{Binding RemoveText}" Click="OnRemove" />
+                                            </ContextMenu>
+                                        </Border.ContextMenu>
+                                        <DockPanel>
+                                            <Button DockPanel.Dock="Right" Style="{StaticResource KeyCap}" Content="{Binding KeyText}" Margin="0,0,12,0" VerticalAlignment="Center"
+                                                    Click="OnKeyBox" ToolTip="Click, then press the key you want. Esc cancels." />
+                                            <Button Style="{StaticResource PlayButton}" Click="OnPlay" AutomationProperties.Name="{Binding Name}">
+                                                <DockPanel>
+                                                    <Path Data="M0,0 L11,7 L0,14 Z" Fill="{StaticResource Hot}" VerticalAlignment="Center" Margin="2,0,12,0" />
+                                                    <StackPanel VerticalAlignment="Center">
+                                                        <TextBlock Text="{Binding Name}" ToolTip="{Binding Name}" TextTrimming="CharacterEllipsis" FontWeight="SemiBold" />
+                                                        <TextBlock Text="{Binding Error}" ToolTip="{Binding Error}" TextTrimming="CharacterEllipsis" Foreground="{StaticResource Warn}" FontSize="11">
+                                                            <TextBlock.Style>
+                                                                <Style TargetType="TextBlock">
+                                                                    <Style.Triggers><DataTrigger Binding="{Binding HasError}" Value="False"><Setter Property="Visibility" Value="Collapsed" /></DataTrigger></Style.Triggers>
+                                                                </Style>
+                                                            </TextBlock.Style>
+                                                        </TextBlock>
+                                                    </StackPanel>
+                                                </DockPanel>
+                                            </Button>
+                                        </DockPanel>
+                                    </Border>
+                                </DataTemplate>
+                            </ItemsControl.ItemTemplate>
+                        </ItemsControl>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+            <TextBlock x:Name="EmptyText" Foreground="{StaticResource Quiet}" HorizontalAlignment="Center" VerticalAlignment="Center" TextAlignment="Center" TextWrapping="Wrap" MaxWidth="460" />
+        </Grid>
+
+        <!-- Controls -->
+        <Border Grid.Row="5" Background="{StaticResource Panel}" CornerRadius="10" Padding="16,12" Margin="0,8,0,0">
+            <DockPanel>
+                <Button x:Name="StopButton" DockPanel.Dock="Right" Background="{StaticResource Hot}" Foreground="{StaticResource CapInk}" FontWeight="Bold" Padding="18,9" Margin="14,0,0,0" Click="OnStopAll" />
+                <StackPanel Orientation="Horizontal">
+                    <TextBlock Text="Meme volume" VerticalAlignment="Center" Margin="0,0,10,0" />
+                    <Slider x:Name="Volume" Width="130" Maximum="1" LargeChange="0.1" SmallChange="0.05" VerticalAlignment="Center" ValueChanged="OnVolume" AutomationProperties.Name="Meme volume" />
+                    <CheckBox x:Name="Hear" Content="I hear memes too" Margin="18,0,0,0" VerticalAlignment="Center" Click="OnHear" />
+                    <CheckBox x:Name="HoldTalk" Content="Hold my talk key" Margin="14,0,8,0" VerticalAlignment="Center" Click="OnHoldTalk"
+                              ToolTip="Only needed if you use push-to-talk. MemeBoard holds that key while a sound plays." />
+                    <Button x:Name="TalkKeyButton" Style="{StaticResource KeyCap}" Click="OnTalkKeyBox" VerticalAlignment="Center" />
+                </StackPanel>
+            </DockPanel>
+        </Border>
+        </Grid>
+    </Grid>
+</Window>

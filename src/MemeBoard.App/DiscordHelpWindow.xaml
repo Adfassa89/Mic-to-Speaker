@@ -1,0 +1,19 @@
+<Window x:Class="MemeBoard.App.DiscordHelpWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Discord setup" Width="560" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        Background="{StaticResource Page}" Foreground="{StaticResource Ink}" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14">
+    <StackPanel Margin="24,20">
+        <TextBlock TextWrapping="Wrap" Margin="0,0,0,14">In Discord, open <Bold>User Settings</Bold> and then <Bold>Voice &amp; Video</Bold>. You only do this once.</TextBlock>
+        <TextBlock TextWrapping="Wrap" LineHeight="23">
+            1.  <Bold>Input Device:</Bold> CABLE Output (VB-Audio Virtual Cable)<LineBreak />
+            2.  <Bold>Output Device:</Bold> your own headphones, not CABLE<LineBreak />
+            3.  <Bold>Noise Suppression:</Bold> None. Otherwise Discord removes your memes<LineBreak />
+            4.  <Bold>Echo Cancellation:</Bold> off<LineBreak />
+            5.  <Bold>Automatically determine input sensitivity:</Bold> off, then move the slider left
+        </TextBlock>
+        <TextBlock TextWrapping="Wrap" Margin="0,14,0,0">Press <Bold>Let's Check</Bold> under Mic Test, talk, and play a sound. You should hear both.</TextBlock>
+        <TextBlock TextWrapping="Wrap" Margin="0,14,0,0" Foreground="{StaticResource Warn}">Keep MemeBoard open while you talk. If you close it, friends can't hear you until you change the Input Device back to your own microphone.</TextBlock>
+        <Button Content="Got it" IsDefault="True" IsCancel="True" HorizontalAlignment="Right" Padding="22,7" Margin="0,18,0,0" />
+    </StackPanel>
+</Window>
