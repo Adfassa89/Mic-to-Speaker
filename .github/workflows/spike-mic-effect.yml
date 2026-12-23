@@ -115,5 +115,9 @@ jobs:
           if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'the window did not close' }
           if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
           "PICTURE " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd/window.jpg"))
+      - name: Print the tested effect, so the app can also be packed outside GitHub
+        run: |
+          "HASH " + (Get-FileHash effect/effect.dll).Hash
+          "EFFECT " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd/effect/effect.dll"))
       - uses: actions/upload-artifact@v4
         with: { name: MemeBoardMicTrial, path: spike/mic-trial/publish/MemeBoardMicTrial.exe }
