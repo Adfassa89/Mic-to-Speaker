@@ -7,21 +7,12 @@
 #include <ksmedia.h>
 #include <audioenginebaseapo.h>
 #include <audiomediatype.h>
-#include <stdio.h>
 #include <new>
-#include "shared.h"
+#include "feed.h"
 
-// {5B0E6B0B-6F0B-4C52-9E61-7F6C1D2A9A11}
-static const GUID CLSID_Effect = {0x5b0e6b0b, 0x6f0b, 0x4c52, {0x9e, 0x61, 0x7f, 0x6c, 0x1d, 0x2a, 0x9a, 0x11}};
+// {8E2C7B14-3D5A-4F0E-A6B9-51C7D20F9A38}
+static const GUID CLSID_Effect = {0x8e2c7b14, 0x3d5a, 0x4f0e, {0xa6, 0xb9, 0x51, 0xc7, 0xd2, 0x0f, 0x9a, 0x38}};
 static long g_objects = 0;
-
-static void Trace(const char* text, double a = 0, double b = 0) {
-    FILE* f = nullptr;
-    if (_wfopen_s(&f, TRIAL_DIR L"\\trace.txt", L"a") == 0 && f) {
-        fprintf(f, "%s %g %g\n", text, a, b);
-        fclose(f);
-    }
-}
 
 // Windows creates effects "aggregated": reference counting belongs to an outer object.
 struct Inner {
@@ -36,11 +27,10 @@ class Effect final : public Inner, public IAudioProcessingObject, public IAudioP
     IUnknown* outer_;
     bool initialized_ = false, locked_ = false;
     UINT32 channels_ = 0, maxFrames_ = 0;
-    double rate_ = 48000, position_ = 0;
+    double rate_ = 48000;
     HANDLE file_ = INVALID_HANDLE_VALUE, mapping_ = nullptr;
-    const Shared* shared_ = nullptr;
-    long seen_ = 0;
-    bool playing_ = false;
+    const Feed* feed_ = nullptr;
+    FeedReader reader_;
 
     static bool Read(IAudioMediaType* type, UNCOMPRESSEDAUDIOFORMAT& f) { return type && SUCCEEDED(type->GetUncompressedAudioFormat(&f)); }
 
@@ -55,11 +45,12 @@ class Effect final : public Inner, public IAudioProcessingObject, public IAudioP
         return S_OK;
     }
 
-    void CloseShared() {
-        if (shared_) UnmapViewOfFile(shared_);
+    void CloseFeed() {
+        reader_.Attach(nullptr);
+        if (feed_) UnmapViewOfFile(feed_);
         if (mapping_) CloseHandle(mapping_);
         if (file_ != INVALID_HANDLE_VALUE) CloseHandle(file_);
-        shared_ = nullptr; mapping_ = nullptr; file_ = INVALID_HANDLE_VALUE;
+        feed_ = nullptr; mapping_ = nullptr; file_ = INVALID_HANDLE_VALUE;
     }
 
 public:
@@ -67,7 +58,7 @@ public:
         outer_ = outer ? outer : reinterpret_cast<IUnknown*>(static_cast<Inner*>(this));
         InterlockedIncrement(&g_objects);
     }
-    ~Effect() { CloseShared(); InterlockedDecrement(&g_objects); }
+    ~Effect() { CloseFeed(); InterlockedDecrement(&g_objects); }
 
     HRESULT STDMETHODCALLTYPE InnerQuery(REFIID iid, void** out) override {
         if (!out) return E_POINTER;
@@ -101,7 +92,7 @@ public:
         ZeroMemory(p, sizeof *p);
         p->clsid = CLSID_Effect;
         p->Flags = static_cast<APO_FLAG>(APO_FLAG_DEFAULT | APO_FLAG_INPLACE);
-        wcscpy_s(p->szFriendlyName, L"MemeBoard microphone trial");
+        wcscpy_s(p->szFriendlyName, L"MemeBoard");
         wcscpy_s(p->szCopyrightInfo, L"MemeBoard");
         p->u32MajorVersion = 1;
         p->u32MinInputConnections = p->u32MaxInputConnections = p->u32MinOutputConnections = p->u32MaxOutputConnections = 1;
@@ -111,8 +102,7 @@ public:
         *out = p;
         return S_OK;
     }
-    HRESULT STDMETHODCALLTYPE Initialize(UINT32 size, BYTE*) override {
-        Trace("Initialize", size);
+    HRESULT STDMETHODCALLTYPE Initialize(UINT32, BYTE*) override {
         if (initialized_) return APOERR_ALREADY_INITIALIZED;
         initialized_ = true;
         return S_OK;
@@ -131,19 +121,17 @@ public:
         channels_ = f.dwSamplesPerFrame;
         maxFrames_ = min(in[0]->u32MaxFrameCount, out[0]->u32MaxFrameCount);
         rate_ = f.fFramesPerSecond;
-        file_ = CreateFileW(TRIAL_FILE, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        file_ = CreateFileW(L"C:\\ProgramData\\MemeBoard\\feed.bin", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
         if (file_ != INVALID_HANDLE_VALUE) mapping_ = CreateFileMappingW(file_, nullptr, PAGE_READONLY, 0, 0, nullptr);
-        if (mapping_) shared_ = static_cast<const Shared*>(MapViewOfFile(mapping_, FILE_MAP_READ, 0, 0, sizeof(Shared)));
-        if (shared_) seen_ = shared_->generation;
-        Trace(shared_ ? "Lock, shared sound open" : "Lock, NO shared sound", channels_, rate_);
+        if (mapping_) feed_ = static_cast<const Feed*>(MapViewOfFile(mapping_, FILE_MAP_READ, 0, 0, sizeof(Feed)));
+        reader_.Attach(feed_); // without the file the voice simply passes through
         locked_ = true;
         return S_OK;
     }
     HRESULT STDMETHODCALLTYPE UnlockForProcess() override {
         if (!locked_) return APOERR_ALREADY_UNLOCKED;
         locked_ = false;
-        playing_ = false;
-        CloseShared();
+        CloseFeed();
         return S_OK;
     }
 
@@ -158,17 +146,7 @@ public:
         if (!sound) ZeroMemory(target, n * sizeof(float));
         else if (source != target) memcpy(target, source, n * sizeof(float));
 
-        if (shared_ && shared_->generation != seen_) { seen_ = shared_->generation; position_ = 0; playing_ = true; }
-        if (playing_) {
-            sound = true;
-            const long length = min(shared_->frames, 96000L);
-            for (UINT32 i = 0; i < frames; i++, position_ += 48000.0 / rate_) {
-                if (position_ >= length) { playing_ = false; break; }
-                float sample = shared_->samples[static_cast<long>(position_)];
-                if (!(sample >= -1.0f && sample <= 1.0f)) sample = 0; // also rejects "not a number"
-                for (UINT32 c = 0; c < channels_; c++) target[i * channels_ + c] += sample;
-            }
-        }
+        if (reader_.Mix(target, frames, channels_, rate_)) sound = true;
         to.u32ValidFrameCount = frames;
         to.u32BufferFlags = sound ? BUFFER_VALID : BUFFER_SILENT;
     }
