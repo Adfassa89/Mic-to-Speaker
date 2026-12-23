@@ -1,10 +1,10 @@
 # THROWAWAY TEST. Attaches or removes the effect on the cable's microphone side.
-param([ValidateSet('on', 'off')][string]$Mode)
+param([ValidateSet('on', 'off')][string]$Mode, [ValidateSet(1, 2, 5, 6, 7)][int]$Number = 7)
 $ErrorActionPreference = 'Stop'
 $id = '{5B0E6B0B-6F0B-4C52-9E61-7F6C1D2A9A11}'
 $dir = 'C:\ProgramData\MemeBoardSpike'
-$slot = '{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},7'
-$modes = '{d3993a3f-99c2-4402-b5ec-a92a0367664b},7'
+$slot = '{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},' + $Number
+$modes = '{d3993a3f-99c2-4402-b5ec-a92a0367664b},' + $Number
 $classes = "HKLM:\SOFTWARE\Classes\CLSID\$id", "HKLM:\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\$id"
 $mic = Get-PnpDevice -Class AudioEndpoint | Where-Object { $_.FriendlyName -like 'CABLE Output*' -and $_.Status -eq 'OK' } | Select-Object -First 1
 $guid = $mic.InstanceId -replace '.*\}\.', ''
@@ -34,10 +34,10 @@ if ($Mode -eq 'on') {
   $k = Open-Fx
   "Existing effects: $($k.GetValueNames() -join ', ')"
   $k.SetValue($slot, $id, 'String')
-  $k.SetValue($modes, [string[]]@('{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}'), 'MultiString')
+  if ($Number -ge 5) { $k.SetValue($modes, [string[]]@('{C18E2F7E-933D-4965-B7D1-1EEF228D2AF3}'), 'MultiString') }
   $k.Close()
 } else {
-  $k = Open-Fx; $k.DeleteValue($slot); $k.DeleteValue($modes); $k.Close()
+  $k = Open-Fx; $k.DeleteValue($slot); if ($Number -ge 5) { $k.DeleteValue($modes) }; $k.Close()
   Remove-Item $classes -Recurse
 }
 Start-Service AudioEndpointBuilder, audiosrv

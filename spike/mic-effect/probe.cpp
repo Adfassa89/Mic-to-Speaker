@@ -50,7 +50,7 @@ int main(int argc, char** argv) {
     Must(Find(e, eCapture)->Activate(__uuidof(IAudioClient2), CLSCTX_ALL, nullptr, (void**)&in), "open microphone");
     AudioClientProperties p = {sizeof p, FALSE, mode == "voicechat" ? AudioCategory_Communications : AudioCategory_Other,
                                mode == "raw" ? AUDCLNT_STREAMOPTIONS_RAW : AUDCLNT_STREAMOPTIONS_NONE};
-    Must(in->SetClientProperties(&p), "choose app type");
+    if (HRESULT hr = in->SetClientProperties(&p); FAILED(hr)) { printf("RESULT %-10s not offered by this microphone (0x%08lx)\n", mode.c_str(), hr); return 0; }
     Must(in->Initialize(AUDCLNT_SHAREMODE_SHARED, convert, 1000000, 0, &f, nullptr), "start microphone");
     Must(in->GetService(IID_PPV_ARGS(&capture)), "microphone service");
 

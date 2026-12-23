@@ -38,12 +38,41 @@ jobs:
             Set-ItemProperty $path Value Allow } }
           Restart-Service camsvc -Force -ErrorAction SilentlyContinue
           Start-Sleep 5
-      - name: Test
+      - name: Facts about this machine
         run: |
-          "=== Without the effect"; ./probe default
-          "=== With the effect"; ./attach.ps1 on
-          foreach ($m in 'default', 'voicechat', 'raw') { ./probe $m }
-          "=== Trace from inside Windows' sound engine"; Get-Content C:\ProgramData\MemeBoardSpike\trace.txt -ErrorAction SilentlyContinue
-          "=== Removed again"; ./attach.ps1 off; ./probe default
-          "=== Windows log"; Get-WinEvent -LogName Application -MaxEvents 40 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'audiodg|Spike' } | Format-List TimeCreated, Message
+          "RESULT Windows: $((Get-CimInstance Win32_OperatingSystem).Caption) build $([Environment]::OSVersion.Version.Build)"
+          $root = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio'
+          foreach ($flow in 'Capture', 'Render') { foreach ($k in Get-ChildItem "$root\$flow") {
+            $props = Get-ItemProperty "$($k.PSPath)\Properties"
+            "RESULT $flow $($k.PSChildName) $($props.'{a45c254e-df1c-4efd-8020-67d146a850e0},2') / $($props.'{b3f8fa53-0004-438e-9003-51a46e139bfc},6')"
+            foreach ($sub in 'Properties', 'FxProperties') {
+              $v = Get-ItemProperty "$($k.PSPath)\$sub" -ErrorAction SilentlyContinue
+              $v.PSObject.Properties | Where-Object { $_.Name -match '1da5d803|d04e05a6|d3993a3f|e4870e26' } | ForEach-Object { "RESULT   $sub $($_.Name) = $($_.Value)" }
+            } } }
+      - name: Test every slot
+        run: |
+          $dir = 'C:\ProgramData\MemeBoardSpike'
+          function Try-Slots($label) {
+            foreach ($n in 7, 6, 5, 2, 1) {
+              "=== $label, slot $n"
+              Remove-Item "$dir\trace.txt" -ErrorAction SilentlyContinue
+              ./attach.ps1 on -Number $n
+              if ($n -eq 7) {
+                try { $o = [Activator]::CreateInstance([Type]::GetTypeFromCLSID('5B0E6B0B-6F0B-4C52-9E61-7F6C1D2A9A11')); "RESULT effect file loads in a normal program: $($null -ne $o)" } catch { "RESULT effect file does not load: $_" }
+              }
+              ./probe default
+              Get-Content "$dir\trace.txt" -ErrorAction SilentlyContinue | Select-Object -First 4
+              ./attach.ps1 off -Number $n
+            }
+          }
+          $since = Get-Date
+          Try-Slots 'Normal security'
+          "=== Windows logs"
+          foreach ($log in 'Microsoft-Windows-CodeIntegrity/Operational', 'Microsoft-Windows-Audio/Operational', 'Microsoft-Windows-Audio/PlaybackManager', 'Application', 'System') {
+            Get-WinEvent -FilterHashtable @{ LogName = $log; StartTime = $since } -ErrorAction SilentlyContinue | Where-Object { $log -like '*Audio*' -or $_.Message -match 'audiodg|MemeBoard|APO' } |
+              Group-Object Id, Message | Select-Object -First 12 | ForEach-Object { "RESULT log ${log}: $($_.Count)x $($_.Name -replace '\s+', ' ')" }
+          }
+          # Only on this throwaway machine, to learn whether Windows' audio protection is what blocks it.
+          Set-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Audio' DisableProtectedAudioDG 1 -Type DWord
+          Try-Slots 'Audio protection off'
           exit 0
