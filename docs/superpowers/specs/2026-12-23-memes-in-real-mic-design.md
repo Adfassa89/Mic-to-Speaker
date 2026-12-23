@@ -11,9 +11,9 @@ that mixes the memes in. Discord stays on the normal microphone.
 - Proven on a GitHub Windows Server 2025 machine, with VB-Cable standing in for a
   microphone: the effect works in normal and voice-chat recording with Windows' normal
   security on, removes cleanly, and undoes itself when it fails.
-- **Not proven:** a real microphone, Windows 10/11, Discord. The trial app
-  (`spike/mic-trial`) answers this on the user's PC. **No work starts until its report
-  shows a place that works.** If none does, this design is reconsidered.
+- Proven on the user's PC (Windows build 26300, Bluetooth hands-free headset): the trial app
+  recorded the beep through the real microphone, as a voice-chat app and as a normal app.
+- **Not yet proven:** Discord itself, Windows 10, and wired or USB microphones.
 
 ## Goals
 - First use: choose the microphone, click "Set up", allow one permission prompt. No other program.

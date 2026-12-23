@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- **Gate: do not start Task 1 until the user's trial report shows a working place on their real microphone.** If they report a different working order, update `SlotPlan` first.
+- **Gate: a working place on a real microphone. Met on 2026-12-23** on Windows build 26300 with a Bluetooth hands-free headset: place 5 ignored, place 6 works in voice-chat and normal recording, place 7 held by Microsoft's own effect and left alone. Still open: hearing it in Discord's Mic Test.
 - One self-contained `win-x64` `MemeBoard.exe`; no installer, driver or network access.
 - Never write to an occupied effect place, never use place 2, never set `DisableProtectedAudioDG`.
 - Effect code must not allocate, lock, or touch files in `APOProcess`.
@@ -26,7 +26,8 @@
 2. MemeBoard is killed in the middle of a sound: the meme stops within 100 ms, nothing loops, voice continues (Task 1).
 3. The user refuses the permission prompt, or closes MemeBoard during setup: nothing is left half done (Tasks 3 and 5).
 4. An existing VB-Cable user opens the new version: their setup still works unchanged (Task 4).
-5. A long evening of non-stop memes: delay stays bounded although two clocks drift (Task 1).
+5. A Bluetooth headset disconnects and returns, or is paired again as a new device: MemeBoard recovers, or offers Repair (Tasks 3 and 4).
+6. A long evening of non-stop memes: delay stays bounded although two clocks drift (Task 1).
 
 ## Files
 
@@ -102,7 +103,7 @@ public static class Installer {
 ```
 `Outdated`: the installed `effect.dll` hash (SHA-256, stored in the record) differs from the embedded one. Command line: `--mic-setup <guid>`, `--mic-remove`; exit code 0 means success. These run before the only-one-copy check, because MemeBoard is already open.
 
-- [ ] **Step 1: Failing tests:** `Status` decided by a pure helper `Decide(int[] used, int? ourPlace, bool enhancementsOff, bool sameHash)`, one case per result; our own effect is never `Occupied`; `BuildContainsTheEffect` (the embedded resource is present and over 10 KB).
+- [ ] **Step 1: Failing tests:** `Status` decided by a pure helper `Decide(int[] used, int? ourPlace, bool enhancementsOff, bool sameHash)`, one case per result; our own effect is never `Occupied`; places 6 (ours) and 7 (Microsoft's) together give `Ready`; an effect recorded for a device that no longer exists gives `NotSetUp` for the new one; `BuildContainsTheEffect` (the embedded resource is present and over 10 KB).
 - [ ] **Step 2:** Port the code. `Detach` also removes the trial identity `{5B0E6B0B-6F0B-4C52-9E61-7F6C1D2A9A11}`, its keys and its two folders.
 - [ ] **Step 3:** Add a `test-mic-setup` job: the spike workflow's checks, run against `MemeBoard.exe`, plus: a trial left on the microphone is replaced; killing the elevated process after "Place 5", then running Remove, restores the snapshot; an older `effect.dll` hash gives `Outdated` and setup repairs it.
 - [ ] **Step 4:** All `test` and `build` jobs run `effect/build.ps1` before `dotnet` on Windows. Expected: every job green. Commit.
@@ -113,7 +114,7 @@ public static class Installer {
 
 **Interfaces — Produces:** `public enum Route { InMic, Cable }`; `AppSettings.Route` (`Route?`, null means not chosen); `AudioEngine.Start(Route route, string? micId, string? cableId, string? monitorId)`; new `EngineState` values `NeedsSetup, NeedsRepair, EnhancementsOff, MicOccupied`; `static Route ChooseRoute(Route? saved, bool cableInstalled)`; `static EngineState DecideInMic(bool anyMic, bool micFound, MicStatus status, bool feedOpen)`.
 
-- [ ] **Step 1: Failing tests:** `ChooseRoute(null, true) == Cable`, `ChooseRoute(null, false) == InMic`, and a saved value always wins; old settings files load with `Route == null` and keep every sound and key; `DecideInMic` has one case per state.
+- [ ] **Step 1: Failing tests:** `ChooseRoute(null, true) == Cable`, `ChooseRoute(null, false) == InMic`, and a saved value always wins; old settings files load with `Route == null` and keep every sound and key; `DecideInMic` has one case per state; a chosen microphone that disappears gives `MicMissing`, and `Running` once it returns.
 - [ ] **Step 2:** Implement. On `InMic`, open neither the cable nor the microphone, and `Play` goes to `MemeFeed.Mixer` and the headphones. On `Cable`, the feed is closed, so memes can never be sent twice.
 - [ ] **Step 3: Live test** `MemeReachesTheMicrophoneThroughTheEffect`, with VB-Cable standing in: after `Installer.Attach`, a tone from `engine.Play` is heard at 0.3 to 0.7 within 250 ms; two overlapping sounds are both heard; `StopAll` is silent within 150 ms; after disposing the engine mid-sound, recording continues and the tone is gone.
 - [ ] **Step 4:** Push; both live tests green. Commit.
