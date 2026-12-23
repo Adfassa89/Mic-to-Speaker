@@ -11,8 +11,9 @@ namespace MemeBoard.App;
 /// </summary>
 public sealed class MemeFeed : IDisposable
 {
-    public const string Folder = @"C:\ProgramData\MemeBoard";
-    public const string FilePath = Folder + @"\feed.bin";
+    /// <summary>Beside the effect, in a folder only administrators can change. The file itself is open to everyone.</summary>
+    public static readonly string Folder = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles), "MemeBoard Microphone Effect");
+    public static readonly string FilePath = Path.Combine(Folder, "feed.bin");
     public const int Version = 1, Length = 48000, Header = 16, FileSize = Header + 4 * Length;
     private const int Tail = 4800; // silence after the last sound, so the effect plays the sound to its end
 
@@ -24,8 +25,9 @@ public sealed class MemeFeed : IDisposable
     public Mixer Mixer { get; }
 
     /// <summary>Throws an <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/> if the effect is not set up.</summary>
-    public MemeFeed(string path = FilePath, Mixer? mixer = null)
+    public MemeFeed(string? path = null, Mixer? mixer = null)
     {
+        path ??= FilePath;
         Mixer = mixer ?? new Mixer(null);
         using (var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
         {

@@ -17,7 +17,7 @@
 - Never write to an occupied effect place, never use place 2, never set `DisableProtectedAudioDG`.
 - Effect code must not allocate, lock, or touch files in `APOProcess`.
 - Shared sound: 48,000 Hz mono 32-bit float, already volume-adjusted.
-- Effect identity `{8E2C7B14-3D5A-4F0E-A6B9-51C7D20F9A38}`; files in `C:\Program Files\MemeBoard\` and `C:\ProgramData\MemeBoard\`; record in `HKLM\SOFTWARE\MemeBoard`.
+- Effect identity `{8E2C7B14-3D5A-4F0E-A6B9-51C7D20F9A38}`; files in `C:\Program Files\MemeBoard Microphone Effect\` (changed after the final review); record in `HKLM\SOFTWARE\MemeBoard`.
 - Every on-screen message is plain English and says what to do next.
 
 ## Review Focus
@@ -53,7 +53,7 @@ public: void Attach(const Feed*);  // may be null
         bool Mix(float* interleaved, uint32_t frames, uint32_t channels, double rate); // true if it added sound
 };
 ```
-`written` counts every sample ever written. File: `C:\ProgramData\MemeBoard\feed.bin`, 192,016 bytes.
+`written` counts every sample ever written. File: `feed.bin` beside the effect, 192,016 bytes.
 
 Reading rule: when `written` has moved since the last idle moment, start at `written - 1440` (30 ms). Stop when the reader catches up. If the reader is more than 5760 samples (120 ms) behind, jump to `written - 1440`. Where a meme is added, apply the same limit curve as `Mixer.Limit`; otherwise do not touch the samples.
 

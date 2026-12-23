@@ -17,20 +17,20 @@ public enum MicStatus { NotSetUp, Ready, Outdated, EnhancementsOff, Occupied }
 public static class Installer
 {
     /// <summary>Everything one of our effects leaves on a PC.</summary>
-    private sealed record Identity(string Clsid, string Record, string ProgramFolder, string DataFolder)
+    private sealed record Identity(string Clsid, string Record, string[] Files)
     {
         public string ComKey => @"SOFTWARE\Classes\CLSID\" + Clsid;
         public string EffectKey => @"SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\" + Clsid;
         public bool Is(object? value) => value is string s && s.Equals(Clsid, StringComparison.OrdinalIgnoreCase);
     }
 
-    private static readonly string Programs = Environment.GetFolderPath(Environment.SpecialFolder.ProgramFiles);
-    private static readonly Identity Ours = new("{8E2C7B14-3D5A-4F0E-A6B9-51C7D20F9A38}", @"SOFTWARE\MemeBoard", Path.Combine(Programs, "MemeBoard"), MemeFeed.Folder);
+    private static readonly Identity Ours = new("{8E2C7B14-3D5A-4F0E-A6B9-51C7D20F9A38}", @"SOFTWARE\MemeBoard", [Path.Combine(MemeFeed.Folder, "effect.dll"), MemeFeed.FilePath]);
     /// <summary>The test app that came before this. Setup and removal clean it up too.</summary>
-    private static readonly Identity Trial = new("{5B0E6B0B-6F0B-4C52-9E61-7F6C1D2A9A11}", @"SOFTWARE\MemeBoardTrial", Path.Combine(Programs, "MemeBoard Trial"), @"C:\ProgramData\MemeBoardTrial");
+    private static readonly Identity Trial = new("{5B0E6B0B-6F0B-4C52-9E61-7F6C1D2A9A11}", @"SOFTWARE\MemeBoardTrial",
+        [Path.Combine(Path.GetDirectoryName(MemeFeed.Folder)!, "MemeBoard Trial", "effect.dll"), @"C:\ProgramData\MemeBoardTrial\shared.bin", @"C:\ProgramData\MemeBoardTrial\trace.txt"]);
     private static readonly Identity[] Both = [Ours, Trial];
 
-    private static readonly string Dll = Path.Combine(Ours.ProgramFolder, "effect.dll");
+    private static readonly string Dll = Ours.Files[0];
     private static readonly Lazy<string> OwnHash = new(() =>
     {
         using var effect = EffectFile();
@@ -62,6 +62,13 @@ public static class Installer
     /// <summary>The microphone that has our effect, or null.</summary>
     public static string? AttachedGuid() => Array.Find(AllGuids(), g => PlaceOf(g, Ours) is not null);
 
+    /// <summary>True if Remove still has something to do.</summary>
+    public static bool AnythingLeft() => Both.Any(who =>
+    {
+        using var com = Registry.LocalMachine.OpenSubKey(who.ComKey);
+        return com is not null || who.Files.Any(File.Exists) || AllGuids().Any(g => PlaceOf(g, who) is not null);
+    });
+
     private static int? PlaceOf(string guid, Identity who)
     {
         using var fx = Registry.LocalMachine.OpenSubKey(Microphones.FxPath(guid));
@@ -76,47 +83,58 @@ public static class Installer
         return record?.GetValue("Report") as string ?? "";
     }
 
+    /// <summary>Why the last setup was not even tried, or null.</summary>
+    public static string? LastReason() =>
+        Array.Find(LastReport().Split('\n', StringSplitOptions.TrimEntries), l => l.StartsWith(NotTried))?[NotTried.Length..];
+
+    private const string NotTried = "Not tried: ";
+
     /// <summary>Tries the allowed places one by one until voice chat hears the beep. Returns success.</summary>
     public static bool Attach(Microphone mic, StringBuilder report)
     {
         void Say(string line) => report.AppendLine(line);
-        // An older copy of MemeBoard or the trial must not count as other software.
-        if (AllGuids().Any(g => Both.Any(who => PlaceOf(g, who) is not null))) Remove(report);
-
+        // Everything that can fail is checked before anything is changed.
         Say($"Microphone: {mic.Name}");
         if (Microphones.EnhancementsAreOff(mic.Guid))
         {
-            Say("Not tried: \"Audio enhancements\" are off for this microphone. Nothing was changed.");
+            Say(NotTried + "\"Audio enhancements\" are off for this microphone. Turn them on in Windows' sound settings, then try again.");
             return false;
         }
-        int[] order = SlotPlan.Order(Microphones.Effects(mic.Guid).Keys);
+        // An older MemeBoard or the trial does not count as other software.
+        int?[] own = [.. Both.Select(who => PlaceOf(mic.Guid, who))];
+        int[] order = SlotPlan.Order([.. Microphones.Effects(mic.Guid).Keys.Where(n => !own.Contains(n))]);
         if (order.Length == 0)
         {
-            Say("Not tried: other sound software already uses this microphone. Nothing was changed.");
+            Say(NotTried + "Other sound software already uses this microphone. Choose another one, or use VB-Cable instead.");
             return false;
         }
         var before = Listener.Listen(mic.EndpointId, voiceChat: true, () => { });
-        Say($"Before: {(before.Works ? "microphone works" : before.Problem)}");
+        var beforeNormal = Listener.Listen(mic.EndpointId, voiceChat: false, () => { });
+        Say($"Before: voice-chat app: {(before.Works ? "microphone works" : before.Problem)}, normal app: {(beforeNormal.Works ? "microphone works" : beforeNormal.Problem)}");
         if (!before.Works)
         {
-            Say("Not tried, because the microphone could not be recorded. Nothing was changed.");
+            Say(NotTried + $"I couldn't record this microphone: {before.Problem}. Check that it is connected and that Windows lets desktop apps use it, then try again.");
             return false;
         }
 
+        if (own.Any(n => n is not null) || AnythingLeft()) Remove(report);
         bool success = false;
         try
         {
             CopyFiles();
             foreach (int slot in order)
             {
-                WithSoundStopped(() => { Detach(); Fill(mic.Guid, slot); });
+                WithSoundStopped(() => { Detach(); Fill(mic.Guid, slot); }, evenIfRunning: false);
                 using var feed = new MemeFeed();
                 feed.Mixer.MemeVolume = 1;
                 void Beep() => feed.Mixer.Play("beep", Stereo(Tone.Beep()));
                 var chat = Listener.Listen(mic.EndpointId, voiceChat: true, Beep);
                 Say($"Place {slot}, voice-chat app: {chat}");
                 if (!chat.Beep) continue;
-                Say($"Place {slot}, normal app: {Listener.Listen(mic.EndpointId, voiceChat: false, Beep)}");
+                var normal = Listener.Listen(mic.EndpointId, voiceChat: false, Beep);
+                Say($"Place {slot}, normal app: {normal}");
+                if (!normal.Works && beforeNormal.Works) continue; // never break other programs' recording
+                using (var record = Registry.LocalMachine.CreateSubKey(Ours.Record)) record.SetValue("EffectHash", OwnHash.Value); // proven, so Status may say Ready
                 return success = true;
             }
             Say("No place worked.");
@@ -134,19 +152,21 @@ public static class Installer
         }
     }
 
-    public static void Remove(StringBuilder report)
+    /// <summary>Returns false if something could not be deleted yet.</summary>
+    public static bool Remove(StringBuilder report)
     {
-        WithSoundStopped(Detach);
+        WithSoundStopped(Detach, evenIfRunning: true);
         bool gone = true;
         foreach (var who in Both)
         {
             Registry.LocalMachine.DeleteSubKeyTree(who.ComKey, throwOnMissingSubKey: false);
             Registry.LocalMachine.DeleteSubKeyTree(who.EffectKey, throwOnMissingSubKey: false);
             Registry.LocalMachine.DeleteSubKeyTree(who.Record, throwOnMissingSubKey: false);
-            gone &= DeleteFolder(who.ProgramFolder) & DeleteFolder(who.DataFolder);
+            foreach (string file in who.Files) gone &= DeleteFile(file);
         }
         report.AppendLine(gone ? "Removed. Your microphone settings are as they were."
-            : "Removed from the microphone. One unused file could not be deleted yet; restart your PC and press Remove again.");
+            : "Removed from the microphone. One unused file could not be deleted yet; restart your PC and click Remove again.");
+        return gone;
     }
 
     public static void SaveReport(string report)
@@ -208,10 +228,10 @@ public static class Installer
     {
         using var effect = EffectFile()
             ?? throw new InvalidOperationException("This copy of the app was built without the effect.");
-        Directory.CreateDirectory(Ours.ProgramFolder);
+        using (var record = Registry.LocalMachine.CreateSubKey(Ours.Record)) record.DeleteValue("EffectHash", throwOnMissingValue: false);
+        Directory.CreateDirectory(MemeFeed.Folder);
         using (var file = File.Create(Dll)) effect.CopyTo(file);
-        MakeSharedFolder();
-        using (var record = Registry.LocalMachine.CreateSubKey(Ours.Record)) record.SetValue("EffectHash", OwnHash.Value);
+        MakeSharedFile();
 
         using (var com = Registry.LocalMachine.CreateSubKey(Ours.ComKey + @"\InprocServer32"))
         {
@@ -227,57 +247,57 @@ public static class Installer
         key.SetValue("APOInterface0", "{FD7F2B29-24D0-4b5c-B177-592C39F9CA10}");
     }
 
-    /// <summary>Everyone may play sounds through the shared file; Windows' sound service only reads it.</summary>
-    private static void MakeSharedFolder()
+    /// <summary>Everyone may write sounds into this one file; the folder stays closed to them.</summary>
+    private static void MakeSharedFile()
     {
-        var folder = new DirectoryInfo(MemeFeed.Folder);
-        if (folder.Exists && folder.Attributes.HasFlag(FileAttributes.ReparsePoint)) throw new InvalidOperationException($"{folder.FullName} is a link, which is not safe to use.");
-        folder.Create();
-
-        static SecurityIdentifier Who(WellKnownSidType t) => new(t, null);
-        const InheritanceFlags inherit = InheritanceFlags.ContainerInherit | InheritanceFlags.ObjectInherit;
-        var rules = new DirectorySecurity();
-        rules.SetAccessRuleProtection(isProtected: true, preserveInheritance: false);
-        foreach (var (who, rights) in new[]
-                 {
-                     (WellKnownSidType.BuiltinAdministratorsSid, FileSystemRights.FullControl), (WellKnownSidType.LocalSystemSid, FileSystemRights.FullControl),
-                     (WellKnownSidType.LocalServiceSid, FileSystemRights.ReadAndExecute), (WellKnownSidType.BuiltinUsersSid, FileSystemRights.ReadAndExecute),
-                 })
-            rules.AddAccessRule(new FileSystemAccessRule(Who(who), rights, inherit, PropagationFlags.None, AccessControlType.Allow));
-        folder.SetAccessControl(rules);
-
         File.Delete(MemeFeed.FilePath);
         File.WriteAllBytes(MemeFeed.FilePath, new byte[MemeFeed.FileSize]);
         var file = new FileInfo(MemeFeed.FilePath);
         var fileRules = file.GetAccessControl();
-        fileRules.AddAccessRule(new FileSystemAccessRule(Who(WellKnownSidType.BuiltinUsersSid), FileSystemRights.Read | FileSystemRights.Write, AccessControlType.Allow));
+        fileRules.AddAccessRule(new FileSystemAccessRule(new SecurityIdentifier(WellKnownSidType.BuiltinUsersSid, null), FileSystemRights.Read | FileSystemRights.Write, AccessControlType.Allow));
         file.SetAccessControl(fileRules);
     }
 
-    /// <summary>Windows lets go of the effect file a moment after its sound service stops.</summary>
-    private static bool DeleteFolder(string path)
+    /// <summary>
+    /// Deletes one of our own files, and its folder only if nothing else is in it. Windows lets go
+    /// of the effect a moment after its sound service stops.
+    /// </summary>
+    public static bool DeleteFile(string path)
     {
-        for (int i = 0; i < 10 && Directory.Exists(path); i++)
-            try { Directory.Delete(path, recursive: true); }
+        for (int i = 0; i < 10 && File.Exists(path); i++)
+            try { File.Delete(path); }
             catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Thread.Sleep(500); }
-        return !Directory.Exists(path);
+        string folder = Path.GetDirectoryName(path)!;
+        try { if (Directory.Exists(folder) && !Directory.EnumerateFileSystemEntries(folder).Any()) Directory.Delete(folder); }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException) { } // an empty folder is harmless
+        return !File.Exists(path);
     }
 
     // ---- Windows' sound services ----
 
     /// <summary>Windows reads effect settings when its sound services start, so they restart around a change.</summary>
-    private static void WithSoundStopped(Action change)
+    /// <param name="evenIfRunning">Make the change even if a service refuses to stop. Used for undoing.</param>
+    private static void WithSoundStopped(Action change, bool evenIfRunning)
     {
         var stopped = new List<string>();
+        Exception? problem = null;
         try
         {
-            Stop("AudioEndpointBuilder", stopped);
+            try { Stop("AudioEndpointBuilder", stopped); }
+            catch (Exception e) when (evenIfRunning && e is (InvalidOperationException or System.ServiceProcess.TimeoutException)) { }
             change();
         }
         finally
         {
-            foreach (string name in Enumerable.Reverse(stopped).Prepend("Audiosrv").Prepend("AudioEndpointBuilder").Distinct(StringComparer.OrdinalIgnoreCase)) StartService(name);
+            foreach (string name in Enumerable.Reverse(stopped).Prepend("Audiosrv").Prepend("AudioEndpointBuilder").Distinct(StringComparer.OrdinalIgnoreCase))
+                try { StartService(name); }
+                catch (InvalidOperationException e)
+                {
+                    // Another program's helper service that will not start must not hold up Windows' own.
+                    if (name is "Audiosrv" or "AudioEndpointBuilder") problem ??= e;
+                }
         }
+        if (problem is not null) throw problem;
         Thread.Sleep(1500);
     }
 

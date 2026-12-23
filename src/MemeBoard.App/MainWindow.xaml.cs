@@ -482,7 +482,7 @@ public partial class MainWindow : Window
     {
         if (_micSetup is null)
         {
-            _micSetup = new MicSetupWindow(_engine, CurrentMic()?.Id, ChooseRoute) { Owner = this };
+            _micSetup = new MicSetupWindow(_engine, () => (_route, CurrentMic()?.Id), ChooseRoute) { Owner = this };
             _micSetup.Closed += (_, _) => _micSetup = null;
             _micSetup.Show();
         }

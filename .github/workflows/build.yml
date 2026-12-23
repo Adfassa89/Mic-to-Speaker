@@ -81,7 +81,7 @@ jobs:
             $k.Close()
           }
           function Leftovers {
-            (Test-Path 'C:\Program Files\MemeBoard'), (Test-Path C:\ProgramData\MemeBoard),
+            (Test-Path 'C:\Program Files\MemeBoard Microphone Effect'),
             (Test-Path 'HKLM:\SOFTWARE\Classes\CLSID\{8E2C7B14-3D5A-4F0E-A6B9-51C7D20F9A38}'),
             (Test-Path 'HKLM:\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\{8E2C7B14-3D5A-4F0E-A6B9-51C7D20F9A38}') -contains $true
           }
@@ -92,6 +92,19 @@ jobs:
 
           Run 0 '--mic-setup', $guid
           Must ((Snapshot) -ne $clean) 'the effect is attached'
+          # MemeBoard itself runs without administrator rights and must still be able to send sound.
+          $feed = 'C:\Program Files\MemeBoard Microphone Effect\feed.bin'
+          $rules = (Get-Acl $feed).Access | Where-Object { $_.IdentityReference -eq 'BUILTIN\Users' }
+          Must (($rules.FileSystemRights -join ',') -match 'Write') 'normal users may write the shared sound'
+          $rules = (Get-Acl (Split-Path $feed)).Access | Where-Object { $_.IdentityReference -eq 'BUILTIN\Users' }
+          Must (($rules.FileSystemRights -join ',') -notmatch 'Write|Modify|FullControl') 'normal users may not change the effect folder'
+          @"
+          try { `$f = [IO.File]::Open('$feed', 'Open', 'ReadWrite', 'ReadWrite, Delete'); `$f.Close(); 'yes' } catch { `$_.Exception.Message }
+          (whoami /groups | Select-String 'S-1-5-32-544') -join ''
+          "@ -replace '(?m)^ +' > C:\Users\Public\try.ps1
+          runas /trustlevel:0x20000 'cmd /c powershell -NoProfile -ExecutionPolicy Bypass -File C:\Users\Public\try.ps1 > C:\Users\Public\try.txt 2>&1'
+          Start-Sleep 6
+          "RESULT opened without administrator rights: $((Get-Content C:\Users\Public\try.txt -ErrorAction SilentlyContinue) -join ' | ')"
           Run 0 '--mic-check'
           Must ((Get-Content out.txt -Raw) -match 'Status: Ready') 'the check recognises its own effect'
           Run 0 '--mic-setup', $guid
@@ -116,8 +129,9 @@ jobs:
           # The trial app was left on the microphone.
           Foreign 1 $true '{5B0E6B0B-6F0B-4C52-9E61-7F6C1D2A9A11}'
           New-Item 'C:\ProgramData\MemeBoardTrial', 'C:\Program Files\MemeBoard Trial' -ItemType Directory -Force | Out-Null
+          'x' > C:\ProgramData\MemeBoardTrial\shared.bin; 'x' > 'C:\Program Files\MemeBoard Trial\effect.dll'
           Run 0 '--mic-setup', $guid
-          Must (-not (Test-Path 'C:\ProgramData\MemeBoardTrial') -and -not (Test-Path 'C:\Program Files\MemeBoard Trial')) 'setup replaced the trial app'
+          Must (-not (Test-Path 'C:\ProgramData\MemeBoardTrial\shared.bin') -and -not (Test-Path 'C:\Program Files\MemeBoard Trial')) 'setup replaced the trial app'
 
           # An older MemeBoard set the microphone up.
           Set-ItemProperty HKLM:\SOFTWARE\MemeBoard EffectHash 'old'
@@ -135,6 +149,9 @@ jobs:
           while ((Snapshot) -eq $clean -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
           Must ((Snapshot) -ne $clean) 'setup was caught halfway'
           Stop-Process -Id $p.Id -Force
+          Start-Service audiosrv
+          Run 0 '--mic-check'
+          Must ((Get-Content out.txt -Raw) -notmatch 'Status: Ready') 'a setup that was never proven is not called ready'
           Run 0 '--mic-remove'
           Must ((Snapshot) -eq $clean) 'Remove cleaned up a setup that was killed'
           Must (-not (Leftovers)) 'and left no files or registrations'
@@ -169,9 +186,6 @@ jobs:
             Get-WinEvent -LogName Application -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List Message
             throw "Exit code $($p.ExitCode)"
           }
-      - name: TEMPORARY pictures in the log
-        shell: pwsh
-        run: Get-ChildItem window*.png | ForEach-Object { "PICTURE $($_.Name) " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)) }
       - uses: actions/upload-artifact@v4
         with: { name: MemeBoard, path: publish/MemeBoard.exe }
       - uses: actions/upload-artifact@v4

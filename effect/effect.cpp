@@ -14,6 +14,16 @@
 static const GUID CLSID_Effect = {0x8e2c7b14, 0x3d5a, 0x4f0e, {0xa6, 0xb9, 0x51, 0xc7, 0xd2, 0x0f, 0x9a, 0x38}};
 static long g_objects = 0;
 
+// feed.bin lies beside this DLL, in a folder that only administrators can change.
+static bool FeedPath(wchar_t (&path)[MAX_PATH]) {
+    HMODULE self = nullptr;
+    if (!GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT, reinterpret_cast<LPCWSTR>(&g_objects), &self)) return false;
+    const DWORD n = GetModuleFileNameW(self, path, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return false;
+    wchar_t* slash = wcsrchr(path, L'\\');
+    return slash && wcscpy_s(slash + 1, MAX_PATH - (slash + 1 - path), L"feed.bin") == 0;
+}
+
 // Windows creates effects "aggregated": reference counting belongs to an outer object.
 struct Inner {
     virtual HRESULT STDMETHODCALLTYPE InnerQuery(REFIID, void**) = 0;
@@ -121,7 +131,8 @@ public:
         channels_ = f.dwSamplesPerFrame;
         maxFrames_ = min(in[0]->u32MaxFrameCount, out[0]->u32MaxFrameCount);
         rate_ = f.fFramesPerSecond;
-        file_ = CreateFileW(L"C:\\ProgramData\\MemeBoard\\feed.bin", GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        wchar_t path[MAX_PATH];
+        file_ = !FeedPath(path) ? INVALID_HANDLE_VALUE : CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
         if (file_ != INVALID_HANDLE_VALUE) mapping_ = CreateFileMappingW(file_, nullptr, PAGE_READONLY, 0, 0, nullptr);
         if (mapping_) feed_ = static_cast<const Feed*>(MapViewOfFile(mapping_, FILE_MAP_READ, 0, 0, sizeof(Feed)));
         reader_.Attach(feed_); // without the file the voice simply passes through

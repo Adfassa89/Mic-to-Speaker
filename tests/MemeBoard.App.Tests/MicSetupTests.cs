@@ -16,6 +16,20 @@ public class MicSetupTests
         Assert.Equal(expected, Installer.Decide(used, ourPlace, enhancementsOff, current));
 
     [Fact]
+    public void RemovingNeverDeletesTheUsersOwnFiles()
+    {
+        string folder = Directory.CreateTempSubdirectory("mb-remove-").FullName, ours = Path.Combine(folder, "effect.dll"), theirs = Path.Combine(folder, "my meme.mp3");
+        File.WriteAllText(ours, "x");
+        File.WriteAllText(theirs, "x");
+        Assert.True(Installer.DeleteFile(ours));
+        Assert.False(File.Exists(ours));
+        Assert.True(File.Exists(theirs));
+        File.Delete(theirs);
+        Assert.True(Installer.DeleteFile(ours)); // already gone, and now the folder is empty
+        Assert.False(Directory.Exists(folder));
+    }
+
+    [Fact]
     public void AnUnknownMicrophoneIsNotSetUp() =>
         Assert.Equal(MicStatus.NotSetUp, Installer.Status("{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}"));
 

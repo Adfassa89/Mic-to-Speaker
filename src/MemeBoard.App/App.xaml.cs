@@ -32,7 +32,7 @@ public partial class App : Application
         }
         if (e.Args is ["--mic-remove"])
         {
-            Work(r => { Installer.Remove(r); return true; }, save: false);
+            Work(Installer.Remove, save: false);
             return;
         }
         if (e.Args is ["--mic-check"])
@@ -69,13 +69,15 @@ public partial class App : Application
     {
         var report = new StringBuilder();
         bool ok = false;
-        try { ok = job(report); }
-        catch (Exception x) { report.AppendLine($"Problem: {x.Message}"); }
-        try { if (save || !ok) Installer.SaveReport(report.ToString()); }
-        catch (Exception x) when (x is UnauthorizedAccessException or System.Security.SecurityException) { ok = false; }
-        Console.Out.Write(report);
-        Console.Out.Flush();
-        Environment.Exit(ok ? 0 : 1);
+        try
+        {
+            try { ok = job(report); }
+            catch (Exception x) { report.AppendLine($"Problem: {x.Message}"); }
+            if (save || !ok) Installer.SaveReport(report.ToString());
+            Console.Out.Write(report);
+            Console.Out.Flush();
+        }
+        finally { Environment.Exit(ok ? 0 : 1); } // MemeBoard is waiting for this
     });
 
     private void OnUnexpected(object sender, DispatcherUnhandledExceptionEventArgs e)

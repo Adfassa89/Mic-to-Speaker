@@ -9,19 +9,21 @@ namespace MemeBoard.App;
 public partial class MicSetupWindow
 {
     private readonly AudioEngine _engine;
+    private readonly Func<(Route Route, string? MicId)> _inUse;
     private readonly Action<Route, string?> _choose;
     private bool _busy;
 
-    /// <param name="micId">The microphone to show first.</param>
+    /// <param name="inUse">The way and microphone in use now. That microphone is shown first.</param>
     /// <param name="choose">Saves the chosen way and microphone, and starts using them.</param>
-    public MicSetupWindow(AudioEngine engine, string? micId, Action<Route, string?> choose)
+    public MicSetupWindow(AudioEngine engine, Func<(Route Route, string? MicId)> inUse, Action<Route, string?> choose)
     {
         InitializeComponent();
         _engine = engine;
+        _inUse = inUse;
         _choose = choose;
         var mics = Microphones.Connected().FindAll(m => !Devices.IsVirtualCable(m.Name));
         MicBox.ItemsSource = mics;
-        MicBox.SelectedItem = mics.Find(m => m.EndpointId == micId) ?? mics.FirstOrDefault();
+        MicBox.SelectedItem = mics.Find(m => m.EndpointId == inUse().MicId) ?? mics.FirstOrDefault();
         ShowStatus();
     }
 
@@ -35,23 +37,28 @@ public partial class MicSetupWindow
         else
             _ = status switch
             {
+                MicStatus.Ready when !InUse(mic) => Say("Ready, but not in use.", "Click “Use this microphone” to send your memes through it."),
                 MicStatus.Ready => Say("Set up on this microphone.", $"In Discord, set Input Device to {mic.Name} and Noise Suppression to None."),
                 MicStatus.Outdated => Say("Needs a repair.", "Click Repair to add MemeBoard to this microphone again."),
                 MicStatus.EnhancementsOff => Say("“Audio enhancements” are off for this microphone.", "In Windows' sound settings, open this microphone and turn them on. Then open this window again."),
                 MicStatus.Occupied => Say("Other sound software already uses this microphone.", "MemeBoard won't replace it. Choose another microphone, or use VB-Cable instead."),
                 _ => Say("Not set up on this microphone yet.", "Windows will ask for permission once."),
             };
-        SetUpButton.Content = status == MicStatus.Outdated ? "Repair" : "Set up";
         Enable(status);
     }
 
+    private bool InUse(Microphone mic) => _inUse() == (Route.InMic, mic.EndpointId);
+
     private void Enable(MicStatus? status = null)
     {
-        status ??= MicBox.SelectedItem is Microphone mic ? Installer.Status(mic.EndpointId) : MicStatus.NotSetUp;
+        var mic = MicBox.SelectedItem as Microphone;
+        status ??= mic is not null ? Installer.Status(mic.EndpointId) : MicStatus.NotSetUp;
+        bool onlyChoose = mic is not null && status == MicStatus.Ready && !InUse(mic);
+        SetUpButton.Content = onlyChoose ? "Use this microphone" : status == MicStatus.Outdated ? "Repair" : "Set up";
         MicBox.IsEnabled = CloseButton.IsEnabled = CopyButton.IsEnabled = CableButton.IsEnabled = !_busy;
-        SetUpButton.IsEnabled = !_busy && MicBox.SelectedItem is not null && status is (MicStatus.NotSetUp or MicStatus.Outdated);
+        SetUpButton.IsEnabled = !_busy && mic is not null && (onlyChoose || status is MicStatus.NotSetUp or MicStatus.Outdated);
         TestButton.IsEnabled = !_busy && status == MicStatus.Ready;
-        RemoveButton.IsEnabled = !_busy && Installer.AttachedGuid() is not null;
+        RemoveButton.IsEnabled = !_busy && Installer.AnythingLeft();
     }
 
     private bool Say(string status, string detail)
@@ -64,6 +71,12 @@ public partial class MicSetupWindow
     private async void OnSetUp(object sender, RoutedEventArgs e)
     {
         if (MicBox.SelectedItem is not Microphone mic) return;
+        if (Installer.Status(mic.EndpointId) == MicStatus.Ready) // already set up, so no permission is needed
+        {
+            _choose(Route.InMic, mic.EndpointId);
+            ShowStatus();
+            return;
+        }
         if (MessageBox.Show(this, "All sound on your PC will stop and start a few times, for up to two minutes. Leave any call and close your game first.\n\nReady?",
                 "Set up your microphone", MessageBoxButton.OKCancel) != MessageBoxResult.OK) return;
         int? code = await RunAsAdministrator("Setting up your microphone…", "--mic-setup", mic.Guid);
@@ -71,9 +84,12 @@ public partial class MicSetupWindow
         if (code == 0)
         {
             _choose(Route.InMic, mic.EndpointId);
+            Enable();
             Say("Done. Your memes now go through this microphone.", $"In Discord, set Input Device to {mic.Name} and Noise Suppression to None.");
         }
-        else Say("It didn't work on this microphone, so nothing was left on it.", "Click “Copy report” and send it to whoever helps you with MemeBoard, choose another microphone, or use VB-Cable instead.");
+        else if (Installer.LastReason() is { } reason) Say("Setup didn't start, and nothing was changed.", reason);
+        else if (Installer.AttachedGuid() is not null) Say("Setup stopped halfway.", "Your voice still works. Restart your PC, then click Remove from my microphone and try again.");
+        else Say("It didn't work on this microphone, so I put it back as it was.", "Click “Copy report” and send it to whoever helps you with MemeBoard, choose another microphone, or use VB-Cable instead.");
     }
 
     private async void OnRemove(object sender, RoutedEventArgs e)
@@ -93,7 +109,11 @@ public partial class MicSetupWindow
         Enable();
         try
         {
-            await _engine.Pause(); // setup restarts Windows' sound and replaces the shared file
+            if (!await _engine.Pause()) // setup restarts Windows' sound and replaces the shared file
+            {
+                Say("A sound device isn't responding.", "Nothing was changed. Close MemeBoard, open it again, and retry.");
+                return null;
+            }
             using var p = Process.Start(new ProcessStartInfo(Environment.ProcessPath!, arguments) { UseShellExecute = true, Verb = "runas" })!;
             await p.WaitForExitAsync();
             return p.ExitCode;
@@ -124,13 +144,21 @@ public partial class MicSetupWindow
         Enable();
         Say("Listening…", "You should hear a beep.");
         var beep = Installer.Stereo(Tone.Beep());
-        var heard = await Task.Run(() =>
+        Hearing heard;
+        try
         {
-            SpinWait.SpinUntil(() => _engine.State == EngineState.Running, TimeSpan.FromSeconds(5));
-            return Listener.Listen(mic.EndpointId, voiceChat: true, () => _engine.Play("test-beep", beep));
-        });
-        _busy = false;
-        Enable();
+            heard = await Task.Run(() =>
+            {
+                SpinWait.SpinUntil(() => _engine.State == EngineState.Running, TimeSpan.FromSeconds(5));
+                return Listener.Listen(mic.EndpointId, voiceChat: true, () => _engine.Play("test-beep", beep));
+            });
+        }
+        catch (Exception x) { heard = new Hearing(x.Message.TrimEnd('.'), 0, 0); }
+        finally
+        {
+            _busy = false;
+            Enable();
+        }
         if (heard.Beep) Say("It works: the beep came through your microphone.", "If friends still don't hear memes, check that Discord uses this microphone and that Noise Suppression is None.");
         else if (heard.Works) Say("The beep didn't come through.", "Click Remove, then Set up again. Also close other programs that change your microphone's sound.");
         else Say("I couldn't record this microphone.", char.ToUpper(heard.Problem![0]) + heard.Problem[1..] + ".");
@@ -138,7 +166,16 @@ public partial class MicSetupWindow
 
     private void OnUseCable(object sender, RoutedEventArgs e)
     {
+        if (Devices.FindCable(Devices.AllOutputs()) is null)
+        {
+            Say("VB-Cable isn't installed.", "Install it as administrator, restart your PC, then click this again.");
+            if (MessageBox.Show(this, "VB-Cable isn't installed. Open its download page?", "Use VB-Cable instead", MessageBoxButton.YesNo) == MessageBoxResult.Yes)
+                try { Process.Start(new ProcessStartInfo("https://vb-audio.com/Cable/") { UseShellExecute = true })?.Dispose(); }
+                catch (Win32Exception) { Say("I couldn't open the page.", "Go to vb-audio.com/Cable in your browser."); }
+            return;
+        }
         _choose(Route.Cable, (MicBox.SelectedItem as Microphone)?.EndpointId);
+        Enable();
         Say("Now using VB-Cable.", $"In Discord, set Input Device to {Messages.DiscordInput(Route.Cable, null)}. Keep MemeBoard open while you talk.");
     }
 

@@ -65,9 +65,9 @@ Under **Mic Test**, press **Let's Check**, talk, and play a sound. You should he
 | "A Windows sound setting is off" | Open Windows' sound settings, choose your microphone and turn on **Audio enhancements**. |
 | "This microphone can't be used directly" | Other sound software uses it. Choose another microphone, or see VB-Cable below. |
 | Your sound or microphone acts strangely after setup | In Microphone setup, click **Remove from my microphone**, then restart your PC. |
-| "Windows is blocking your microphone" | Click **Open privacy settings**, then allow desktop apps to use the microphone. |
+| MemeBoard can't record your microphone | In Windows' privacy settings, turn on Microphone access and "Let desktop apps access your microphone". |
 | Hotkeys don't work in Dota | If Dota or Steam runs as administrator, right-click MemeBoard and choose **Run as administrator** too. Dragging files in won't work then, so use **+ Add sound**. |
-| Bluetooth headset sounds muffled | This happens when Windows uses the headset's own microphone. Choose a different microphone in MemeBoard. |
+| Bluetooth headset sounds muffled | Bluetooth lowers the sound quality while the headset's own microphone is in use. To avoid it, choose another microphone in Discord and set MemeBoard up on that one too. |
 
 ## Removing MemeBoard
 

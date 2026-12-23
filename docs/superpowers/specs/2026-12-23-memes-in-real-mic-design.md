@@ -58,5 +58,7 @@ at a time.
 - New effect identity, separate from the trial. Setup also removes a trial left on the PC.
 - The voice level bar is shown only on the VB-Cable route, because on the new route
   MemeBoard does not record the microphone at all.
+- The effect and the shared file live together in `C:\Program Files\MemeBoard Microphone Effect`,
+  which only administrators can change. Removal deletes our own files by name, never a whole folder.
 - Any program run by the user can write to the shared file and so play into the
   microphone. That gives it nothing it cannot already do by other means.
