@@ -1,0 +1,28 @@
+<Window x:Class="MicTrial.MainWindow" xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml" Title="MemeBoard microphone trial"
+        Width="720" Height="640" MinWidth="640" MinHeight="540" Background="#15171C" Foreground="#ECEEF2" FontFamily="Segoe UI" FontSize="14">
+    <Grid Background="#15171C">
+        <DockPanel Margin="20">
+            <TextBlock DockPanel.Dock="Top" x:Name="Status" FontSize="19" FontWeight="SemiBold" TextWrapping="Wrap" AutomationProperties.LiveSetting="Polite" />
+            <TextBlock DockPanel.Dock="Top" x:Name="Help" Foreground="#A3ACBB" TextWrapping="Wrap" Margin="0,4,0,14" />
+            <ComboBox DockPanel.Dock="Top" x:Name="MicBox" DisplayMemberPath="Name" HorizontalAlignment="Stretch" AutomationProperties.Name="Microphone" />
+            <UniformGrid DockPanel.Dock="Top" Rows="1" Margin="0,12,0,0">
+                <Button x:Name="CheckButton" Content="1. Check only" HorizontalAlignment="Stretch" Height="42" Margin="0,0,6,0" Click="OnCheck" />
+                <Button x:Name="TryButton" Content="2. Try it" HorizontalAlignment="Stretch" Height="42" Margin="3,0" Click="OnTry" />
+                <Button x:Name="RemoveButton" Content="3. Remove" HorizontalAlignment="Stretch" Height="42" Margin="6,0,0,0" Click="OnRemove" />
+            </UniformGrid>
+            <Border DockPanel.Dock="Top" x:Name="PlayPanel" Background="#1E2128" CornerRadius="8" Padding="14" Margin="0,12,0,0">
+                <StackPanel>
+                    <TextBlock TextWrapping="Wrap">In Discord, choose this same microphone as the Input Device and set Noise Suppression to None. Start the Mic Test, talk, and press these:</TextBlock>
+                    <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                        <Button Content="Play a beep" Padding="16,8" Click="OnBeep" />
+                        <Button Content="Play &quot;Holy shit&quot;" Padding="16,8" Margin="8,0,0,0" Click="OnMeme" />
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+            <Button DockPanel.Dock="Bottom" Content="Copy report" Padding="16,8" HorizontalAlignment="Right" Margin="0,10,0,0" Click="OnCopy" />
+            <TextBox x:Name="ReportBox" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto" FontFamily="Consolas" FontSize="12"
+                     VerticalContentAlignment="Top" Margin="0,12,0,0" AutomationProperties.Name="Report" />
+        </DockPanel>
+    </Grid>
+</Window>

@@ -1,4 +1,5 @@
-// THROWAWAY TEST. An audio processing object that adds a sound to a microphone.
+// An audio processing object that adds a sound to a microphone. It runs inside Windows'
+// sound engine, where a crash would silence the whole PC, so it checks everything it reads.
 #include <windows.h>
 #include <initguid.h>
 #include <mmreg.h>
@@ -16,7 +17,7 @@ static long g_objects = 0;
 
 static void Trace(const char* text, double a = 0, double b = 0) {
     FILE* f = nullptr;
-    if (_wfopen_s(&f, SPIKE_DIR L"\\trace.txt", L"a") == 0 && f) {
+    if (_wfopen_s(&f, TRIAL_DIR L"\\trace.txt", L"a") == 0 && f) {
         fprintf(f, "%s %g %g\n", text, a, b);
         fclose(f);
     }
@@ -34,7 +35,7 @@ class Effect final : public Inner, public IAudioProcessingObject, public IAudioP
     long refs_ = 1;
     IUnknown* outer_;
     bool initialized_ = false, locked_ = false;
-    UINT32 channels_ = 0;
+    UINT32 channels_ = 0, maxFrames_ = 0;
     double rate_ = 48000, position_ = 0;
     HANDLE file_ = INVALID_HANDLE_VALUE, mapping_ = nullptr;
     const Shared* shared_ = nullptr;
@@ -100,7 +101,7 @@ public:
         ZeroMemory(p, sizeof *p);
         p->clsid = CLSID_Effect;
         p->Flags = static_cast<APO_FLAG>(APO_FLAG_DEFAULT | APO_FLAG_INPLACE);
-        wcscpy_s(p->szFriendlyName, L"MemeBoard test effect");
+        wcscpy_s(p->szFriendlyName, L"MemeBoard microphone trial");
         wcscpy_s(p->szCopyrightInfo, L"MemeBoard");
         p->u32MajorVersion = 1;
         p->u32MinInputConnections = p->u32MaxInputConnections = p->u32MinOutputConnections = p->u32MaxOutputConnections = 1;
@@ -126,9 +127,11 @@ public:
         if (ins != 1 || outs != 1 || !in || !out) return APOERR_NUM_CONNECTIONS_INVALID;
         UNCOMPRESSEDAUDIOFORMAT f;
         if (!Read(in[0]->pFormat, f)) return APOERR_INVALID_CONNECTION_FORMAT;
+        if (f.guidFormatType != KSDATAFORMAT_SUBTYPE_IEEE_FLOAT || f.dwBytesPerSampleContainer != 4 || f.fFramesPerSecond < 1000) return APOERR_INVALID_CONNECTION_FORMAT;
         channels_ = f.dwSamplesPerFrame;
+        maxFrames_ = min(in[0]->u32MaxFrameCount, out[0]->u32MaxFrameCount);
         rate_ = f.fFramesPerSecond;
-        file_ = CreateFileW(SPIKE_FILE, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
+        file_ = CreateFileW(TRIAL_FILE, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING, 0, nullptr);
         if (file_ != INVALID_HANDLE_VALUE) mapping_ = CreateFileMappingW(file_, nullptr, PAGE_READONLY, 0, 0, nullptr);
         if (mapping_) shared_ = static_cast<const Shared*>(MapViewOfFile(mapping_, FILE_MAP_READ, 0, 0, sizeof(Shared)));
         if (shared_) seen_ = shared_->generation;
@@ -144,10 +147,11 @@ public:
         return S_OK;
     }
 
-    void STDMETHODCALLTYPE APOProcess(UINT32, APO_CONNECTION_PROPERTY** in, UINT32, APO_CONNECTION_PROPERTY** out) override {
+    void STDMETHODCALLTYPE APOProcess(UINT32 ins, APO_CONNECTION_PROPERTY** in, UINT32 outs, APO_CONNECTION_PROPERTY** out) override {
+        if (!locked_ || ins != 1 || outs != 1) return;
         const APO_CONNECTION_PROPERTY& from = *in[0];
         APO_CONNECTION_PROPERTY& to = *out[0];
-        const UINT32 frames = from.u32ValidFrameCount, n = frames * channels_;
+        const UINT32 frames = min(from.u32ValidFrameCount, maxFrames_), n = frames * channels_;
         auto source = reinterpret_cast<const float*>(from.pBuffer);
         auto target = reinterpret_cast<float*>(to.pBuffer);
         bool sound = from.u32BufferFlags == BUFFER_VALID;
@@ -160,7 +164,9 @@ public:
             const long length = min(shared_->frames, 96000L);
             for (UINT32 i = 0; i < frames; i++, position_ += 48000.0 / rate_) {
                 if (position_ >= length) { playing_ = false; break; }
-                for (UINT32 c = 0; c < channels_; c++) target[i * channels_ + c] += shared_->samples[static_cast<long>(position_)];
+                float sample = shared_->samples[static_cast<long>(position_)];
+                if (!(sample >= -1.0f && sample <= 1.0f)) sample = 0; // also rejects "not a number"
+                for (UINT32 c = 0; c < channels_; c++) target[i * channels_ + c] += sample;
             }
         }
         to.u32ValidFrameCount = frames;

@@ -1,4 +1,4 @@
-name: Spike - memes inside the real microphone
+name: Spike - microphone trial app
 
 on:
   push:
@@ -9,18 +9,30 @@ permissions:
   contents: read
 
 jobs:
-  test:
-    runs-on: windows-latest
-    timeout-minutes: 10
-    defaults:
-      run: { shell: pwsh, working-directory: spike/mic-effect }
+  rules:
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build the effect and the probe
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: dotnet test spike/mic-trial/tests
+  trial:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run: { shell: pwsh, working-directory: spike/mic-trial }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - name: Build the effect and the app
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
-          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && cl /nologo /std:c++17 /EHsc /O2 /MT /LD effect.cpp effect.def ole32.lib && cl /nologo /std:c++17 /EHsc /O2 /MT probe.cpp ole32.lib"
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && cd effect && cl /nologo /std:c++17 /EHsc /O2 /MT /LD /W3 effect.cpp effect.def ole32.lib"
           if ($LASTEXITCODE) { exit 1 }
+          dotnet publish app -c Release -r win-x64 --self-contained -o publish -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -p:DebugType=embedded
+          if ($LASTEXITCODE) { exit 1 }
+          if ((Get-ChildItem publish).Count -ne 1) { throw 'expected one file' }
       - name: Install a stand-in microphone on this temporary machine
         run: |
           Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip -OutFile cable.zip
@@ -38,25 +50,69 @@ jobs:
             Set-ItemProperty $path Value Allow } }
           Restart-Service camsvc -Force -ErrorAction SilentlyContinue
           Start-Sleep 5
-      - name: Facts about this machine
+      - name: Attach, undo and remove on the stand-in microphone
         run: |
-          "RESULT Windows: $((Get-CimInstance Win32_OperatingSystem).Caption) build $([Environment]::OSVersion.Version.Build)"
-          $root = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio'
-          foreach ($flow in 'Capture', 'Render') { foreach ($k in Get-ChildItem "$root\$flow") {
-            $props = Get-ItemProperty "$($k.PSPath)\Properties"
-            "RESULT $flow $($k.PSChildName) $($props.'{a45c254e-df1c-4efd-8020-67d146a850e0},2') / $($props.'{b3f8fa53-0004-438e-9003-51a46e139bfc},6')"
-            foreach ($sub in 'Properties', 'FxProperties') {
-              $v = Get-ItemProperty "$($k.PSPath)\$sub" -ErrorAction SilentlyContinue
-              $v.PSObject.Properties | Where-Object { $_.Name -match '1da5d803|d04e05a6|d3993a3f|e4870e26' } | ForEach-Object { "RESULT   $sub $($_.Name) = $($_.Value)" }
-            } } }
-      - name: Confirm the slot that works (1), with normal security
-        run: |
-          foreach ($round in 1..3) {
-            "=== Round $round"
-            ./attach.ps1 on -Number 1
-            foreach ($m in 'default', 'voicechat', 'raw') { ./probe $m }
-            ./attach.ps1 off -Number 1
-            "RESULT removed again:"; ./probe voicechat
+          function Trial([int]$expected, [string[]]$arguments) {
+            "=== $($arguments -join ' ')"
+            $p = Start-Process publish/MemeBoardMicTrial.exe -ArgumentList $arguments -PassThru -RedirectStandardOutput out.txt
+            if (-not $p.WaitForExit(150000)) { $p.Kill(); throw 'the app did not finish' }
+            Get-Content out.txt | ForEach-Object { "RESULT $_" }
+            if ($p.ExitCode -ne $expected) { throw "exit code $($p.ExitCode), expected $expected" }
           }
-          Get-Content C:\ProgramData\MemeBoardSpike\trace.txt
-          exit 0
+          function Must([bool]$ok, [string]$what) { "RESULT $(if ($ok) { 'OK  ' } else { 'FAIL' }) $what"; if (-not $ok) { throw $what } }
+          $root = 'SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Capture'
+          $guid = (Get-ChildItem "HKLM:\$root").PSChildName | Where-Object { (Get-ItemProperty "HKLM:\$root\$_\Properties").'{b3f8fa53-0004-438e-9003-51a46e139bfc},6' -like 'VB-Audio*' } | Select-Object -First 1
+          function Snapshot {
+            $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$root\$guid\FxProperties")
+            ($k.GetValueNames() | Sort-Object | ForEach-Object { "$_=$([Convert]::ToString($k.GetValueKind($_)))=$($k.GetValue($_) -join '|')" }) -join "`n"; $k.Close()
+          }
+          function Foreign([int]$slot, [bool]$add) {
+            $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$root\$guid\FxProperties", 'ReadWriteSubTree', 'QueryValues, SetValue')
+            $name = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},$slot"
+            if ($add) { $k.SetValue($name, '{11111111-2222-3333-4444-555555555555}') } else { $k.DeleteValue($name) }
+            $k.Close()
+          }
+          function Leftovers {
+            (Test-Path 'C:\Program Files\MemeBoard Trial'), (Test-Path C:\ProgramData\MemeBoardTrial),
+            (Test-Path 'HKLM:\SOFTWARE\Classes\CLSID\{5B0E6B0B-6F0B-4C52-9E61-7F6C1D2A9A11}'),
+            (Test-Path 'HKLM:\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\{5B0E6B0B-6F0B-4C52-9E61-7F6C1D2A9A11}') -contains $true
+          }
+          $clean = Snapshot
+
+          Trial 0 '--check'
+          Must ((Snapshot) -eq $clean) 'Check only changed nothing'
+
+          Trial 0 '--attach', $guid
+          Must ((Snapshot) -ne $clean) 'the effect is attached'
+          Trial 0 '--check'
+          Trial 0 '--attach', $guid
+          Trial 0 '--remove'
+          Must ((Snapshot) -eq $clean) 'Remove restored the microphone settings exactly'
+          Must (-not (Leftovers)) 'Remove left no files or registrations'
+          Must (-not (Test-Path HKLM:\SOFTWARE\MemeBoardTrial)) 'Remove left no record'
+
+          Foreign 5 $true
+          $other = Snapshot
+          Trial 1 '--attach', $guid
+          Must ((Snapshot) -eq $other) 'a failed try undid itself and kept the other software'
+          Must (-not (Leftovers)) 'a failed try left no files or registrations'
+          Foreign 5 $false
+
+          Foreign 13 $true
+          $other = Snapshot
+          Trial 1 '--attach', $guid
+          Must ((Snapshot) -eq $other) 'newer sound software was left alone'
+          Foreign 13 $false
+
+          Trial 1 '--attach', '{00000000-0000-0000-0000-000000000000}'
+          Trial 0 '--remove'
+          Must ((Snapshot) -eq $clean) 'everything is as it was at the start'
+          Must ((Get-Service audiosrv).Status -eq 'Running') 'Windows sound is running'
+      - name: Picture of the window
+        run: |
+          $p = Start-Process publish/MemeBoardMicTrial.exe -ArgumentList '--smoke', 'window.jpg' -PassThru
+          if (-not $p.WaitForExit(60000)) { $p.Kill(); throw 'the window did not close' }
+          if ($p.ExitCode -ne 0) { throw "exit code $($p.ExitCode)" }
+          "PICTURE " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd/window.jpg"))
+      - uses: actions/upload-artifact@v4
+        with: { name: MemeBoardMicTrial, path: spike/mic-trial/publish/MemeBoardMicTrial.exe }
