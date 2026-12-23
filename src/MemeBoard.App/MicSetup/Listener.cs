@@ -17,7 +17,7 @@ public static class Listener
 {
     /// <param name="voiceChat">Record as a voice-chat app does. Windows may treat those differently.</param>
     /// <param name="playBeep">Called once the recording runs.</param>
-    public static Hearing Listen(string endpointId, bool voiceChat, Action playBeep)
+    public static Hearing Listen(string endpointId, bool voiceChat, Action playBeep, TimeSpan? wait = null)
     {
         // After Windows' sound service restarts, a microphone can take a few seconds to return.
         var patience = Stopwatch.StartNew();
@@ -27,7 +27,7 @@ public static class Listener
             catch (UnauthorizedAccessException) { return new Hearing("Windows' privacy settings block desktop apps from using the microphone", 0, 0); }
             catch (Exception e) when (e is COMException or InvalidCastException or ArgumentException or FileNotFoundException)
             {
-                if (patience.Elapsed > TimeSpan.FromSeconds(8)) return new Hearing($"the microphone could not be opened (0x{e.HResult:X8})", 0, 0);
+                if (patience.Elapsed > (wait ?? TimeSpan.FromSeconds(8))) return new Hearing($"the microphone could not be opened (0x{e.HResult:X8})", 0, 0);
                 Thread.Sleep(500);
             }
         }
@@ -35,8 +35,10 @@ public static class Listener
 
     private static Hearing Record(string endpointId, bool voiceChat, Action playBeep)
     {
-        var devices = (IMMDeviceEnumerator)new MMDeviceEnumerator();
-        devices.GetDevice(endpointId, out var device);
+        var devices = PrivateDeviceList();
+        IMMDevice device;
+        try { devices.GetDevice(endpointId, out device); }
+        finally { Marshal.FinalReleaseComObject(devices); }
         var clientId = typeof(IAudioClient2).GUID;
         device.Activate(ref clientId, 23, 0, out var o);
         var client = (IAudioClient2)o;
@@ -99,8 +101,20 @@ public static class Listener
     [StructLayout(LayoutKind.Sequential, Pack = 2)]
     private struct WaveFormat { public ushort Tag, Channels; public int Rate, BytesPerSecond; public ushort Align, Bits, Extra; }
 
-    [ComImport, Guid("BCDE0395-E52F-467C-8E3D-C4579291692E")]
-    private class MMDeviceEnumerator;
+    /// <summary>
+    /// Windows hands every caller the same device list object, and .NET ties it to the first class that
+    /// asked. NAudio needs its own class there, so this one must stay out of .NET's shared cache.
+    /// </summary>
+    private static IMMDeviceEnumerator PrivateDeviceList()
+    {
+        Guid clsid = new("BCDE0395-E52F-467C-8E3D-C4579291692E"), iid = typeof(IMMDeviceEnumerator).GUID;
+        Marshal.ThrowExceptionForHR(CoCreateInstance(ref clsid, 0, 23, ref iid, out nint pointer));
+        try { return (IMMDeviceEnumerator)Marshal.GetUniqueObjectForIUnknown(pointer); }
+        finally { Marshal.Release(pointer); }
+    }
+
+    [DllImport("ole32.dll")]
+    private static extern int CoCreateInstance(ref Guid clsid, nint outer, uint context, ref Guid iid, out nint instance);
 
     [ComImport, Guid("A95664D2-9614-4F35-A746-DE8DB63617E6"), InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
     private interface IMMDeviceEnumerator

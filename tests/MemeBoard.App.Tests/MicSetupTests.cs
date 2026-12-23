@@ -20,6 +20,17 @@ public class MicSetupTests
         Assert.Equal(MicStatus.NotSetUp, Installer.Status("{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}"));
 
     [Fact]
+    public void TestingAMicrophoneDoesNotBreakTheEngine()
+    {
+        for (int i = 0; i < 3; i++)
+        {
+            var heard = Listener.Listen("{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}", true, () => { }, TimeSpan.Zero);
+            Assert.False(heard.Works);
+            using var e = new NAudio.CoreAudioApi.MMDeviceEnumerator(); // threw InvalidCastException
+        }
+    }
+
+    [Fact]
     public void BuildContainsTheEffect()
     {
         using var s = typeof(Installer).Assembly.GetManifestResourceStream("effect");
