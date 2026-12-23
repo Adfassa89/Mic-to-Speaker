@@ -22,7 +22,7 @@ if ($Mode -eq 'on') {
   New-Item $dir -ItemType Directory -Force | Out-Null
   [IO.File]::WriteAllBytes("$dir\shared.bin", (New-Object byte[] (8 + 4 * 96000)))
   icacls $dir /grant '*S-1-5-19:(OI)(CI)M' /T | Out-Null   # Windows' sound engine runs as Local Service
-  Copy-Item effect.dll 'C:\Program Files\MemeBoardSpike.dll' -Force
+  if (-not (Test-Path 'C:\Program Files\MemeBoardSpike.dll')) { Copy-Item effect.dll 'C:\Program Files\MemeBoardSpike.dll' }
   New-Item "$($classes[0])\InprocServer32" -Force -Value 'C:\Program Files\MemeBoardSpike.dll' | Out-Null
   Set-ItemProperty "$($classes[0])\InprocServer32" ThreadingModel Both
   New-Item $classes[1] -Force | Out-Null
