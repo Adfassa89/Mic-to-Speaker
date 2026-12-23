@@ -1,11 +1,15 @@
+using MemeBoard.Core;
 using Microsoft.Win32;
 
-namespace MicTrial;
+namespace MemeBoard.App.MicSetup;
 
 /// <param name="Guid">Windows' name for the device, such as {1234...}.</param>
 public sealed record Microphone(string Guid, string Name)
 {
-    public string EndpointId => "{0.0.1.00000000}." + Guid;
+    private const string Prefix = "{0.0.1.00000000}.";
+    public string EndpointId => Prefix + Guid;
+
+    public static string GuidOf(string endpointId) => endpointId.StartsWith(Prefix) ? endpointId[Prefix.Length..] : endpointId;
 }
 
 /// <summary>Reads what Windows knows about microphones and their effects. Changes nothing.</summary>

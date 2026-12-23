@@ -3,7 +3,7 @@ name: Build MemeBoard
 on:
   push:
     branches: [main, "claude/**"]
-    paths-ignore: ["spike/**", ".github/workflows/spike-*", "docs/**"]
+    paths-ignore: ["docs/**"]
   workflow_dispatch:
 
 permissions:
@@ -26,6 +26,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 10.0.x }
+      - run: ./effect/build.ps1
+        shell: pwsh
       - run: dotnet test tests/MemeBoard.Core.Tests
       - run: dotnet test tests/MemeBoard.App.Tests
 
@@ -39,26 +41,108 @@ jobs:
       - name: Install VB-Cable on this temporary machine
         shell: pwsh
         run: |
-          Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip -OutFile cable.zip
-          Expand-Archive cable.zip cable
-          $store = New-Object System.Security.Cryptography.X509Certificates.X509Store 'TrustedPublisher', 'LocalMachine'
-          $store.Open('ReadWrite')
-          Get-ChildItem cable -Filter *.cat | ForEach-Object { $c = (Get-AuthenticodeSignature $_.FullName).SignerCertificate; if ($c) { $store.Add($c) } }
-          $store.Close()
-          Start-Service audiosrv
-          $p = Start-Process cable/VBCABLE_Setup_x64.exe -ArgumentList '-i','-h' -PassThru
-          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'VB-Cable setup did not finish.' }
-          foreach ($root in 'HKLM:', 'HKCU:') {
-            foreach ($key in 'microphone', 'microphone\NonPackaged') {
-              $path = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$key"
-              New-Item $path -Force -ErrorAction SilentlyContinue | Out-Null
-              Set-ItemProperty $path Value Allow
-            }
-          }
-          Restart-Service camsvc -Force -ErrorAction SilentlyContinue
-          Start-Sleep 5
-          Get-PnpDevice -Class MEDIA, AudioEndpoint | Format-Table Status, FriendlyName
+          ./tests/install-cable.ps1
+      - run: ./effect/build.ps1
+        shell: pwsh
       - run: dotnet test tests/MemeBoard.App.Tests --filter LiveAudio --logger "console;verbosity=detailed"
+
+  test-mic-setup:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    defaults:
+      run: { shell: pwsh }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with: { dotnet-version: 10.0.x }
+      - run: ./effect/build.ps1
+      - run: dotnet publish src/MemeBoard.App -c Release -r win-x64 --self-contained -o publish -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true
+      - run: ./tests/install-cable.ps1
+      - name: Set up, repair, undo and remove on a stand-in microphone
+        run: |
+          function Run([int]$expected, [string[]]$arguments) {
+            "=== $($arguments -join ' ')"
+            $p = Start-Process publish/MemeBoard.exe -ArgumentList $arguments -PassThru -RedirectStandardOutput out.txt
+            if (-not $p.WaitForExit(150000)) { $p.Kill(); throw 'the app did not finish' }
+            Get-Content out.txt | ForEach-Object { "RESULT $_" }
+            if ($p.ExitCode -ne $expected) { throw "exit code $($p.ExitCode), expected $expected" }
+          }
+          function Must([bool]$ok, [string]$what) { "RESULT $(if ($ok) { 'OK  ' } else { 'FAIL' }) $what"; if (-not $ok) { throw $what } }
+          $root = 'SOFTWARE\Microsoft\Windows\CurrentVersion\MMDevices\Audio\Capture'
+          $guid = (Get-ChildItem "HKLM:\$root").PSChildName | Where-Object { (Get-ItemProperty "HKLM:\$root\$_\Properties").'{b3f8fa53-0004-438e-9003-51a46e139bfc},6' -like 'VB-Audio*' } | Select-Object -First 1
+          function Snapshot {
+            $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$root\$guid\FxProperties")
+            ($k.GetValueNames() | Sort-Object | ForEach-Object { "$_=$([Convert]::ToString($k.GetValueKind($_)))=$($k.GetValue($_) -join '|')" }) -join "`n"; $k.Close()
+          }
+          function Foreign([int]$slot, [bool]$add, [string]$who = '{11111111-2222-3333-4444-555555555555}') {
+            $k = [Microsoft.Win32.Registry]::LocalMachine.OpenSubKey("$root\$guid\FxProperties", 'ReadWriteSubTree', 'QueryValues, SetValue')
+            $name = "{d04e05a6-594b-4fb6-a80d-01af5eed7d1d},$slot"
+            if ($add) { $k.SetValue($name, $who) } else { $k.DeleteValue($name) }
+            $k.Close()
+          }
+          function Leftovers {
+            (Test-Path 'C:\Program Files\MemeBoard'), (Test-Path C:\ProgramData\MemeBoard),
+            (Test-Path 'HKLM:\SOFTWARE\Classes\CLSID\{8E2C7B14-3D5A-4F0E-A6B9-51C7D20F9A38}'),
+            (Test-Path 'HKLM:\SOFTWARE\Classes\AudioEngine\AudioProcessingObjects\{8E2C7B14-3D5A-4F0E-A6B9-51C7D20F9A38}') -contains $true
+          }
+          $clean = Snapshot
+
+          Run 0 '--mic-check'
+          Must ((Snapshot) -eq $clean) 'Check only changed nothing'
+
+          Run 0 '--mic-setup', $guid
+          Must ((Snapshot) -ne $clean) 'the effect is attached'
+          Run 0 '--mic-check'
+          Must ((Get-Content out.txt -Raw) -match 'Status: Ready') 'the check recognises its own effect'
+          Run 0 '--mic-setup', $guid
+          Run 0 '--mic-remove'
+          Must ((Snapshot) -eq $clean) 'Remove restored the microphone settings exactly'
+          Must (-not (Leftovers)) 'Remove left no files or registrations'
+          Must (-not (Test-Path HKLM:\SOFTWARE\MemeBoard)) 'Remove left no record'
+
+          Foreign 5 $true
+          $other = Snapshot
+          Run 1 '--mic-setup', $guid
+          Must ((Snapshot) -eq $other) 'a failed try undid itself and kept the other software'
+          Must (-not (Leftovers)) 'a failed try left no files or registrations'
+          Foreign 5 $false
+
+          Foreign 13 $true
+          $other = Snapshot
+          Run 1 '--mic-setup', $guid
+          Must ((Snapshot) -eq $other) 'newer sound software was left alone'
+          Foreign 13 $false
+
+          # The trial app was left on the microphone.
+          Foreign 1 $true '{5B0E6B0B-6F0B-4C52-9E61-7F6C1D2A9A11}'
+          New-Item 'C:\ProgramData\MemeBoardTrial', 'C:\Program Files\MemeBoard Trial' -ItemType Directory -Force | Out-Null
+          Run 0 '--mic-setup', $guid
+          Must (-not (Test-Path 'C:\ProgramData\MemeBoardTrial') -and -not (Test-Path 'C:\Program Files\MemeBoard Trial')) 'setup replaced the trial app'
+
+          # An older MemeBoard set the microphone up.
+          Set-ItemProperty HKLM:\SOFTWARE\MemeBoard EffectHash 'old'
+          Run 0 '--mic-check'
+          Must ((Get-Content out.txt -Raw) -match 'Status: Outdated') 'an older effect is noticed'
+          Run 0 '--mic-setup', $guid
+          Run 0 '--mic-check'
+          Must ((Get-Content out.txt -Raw) -match 'Status: Ready') 'repair works'
+          Run 0 '--mic-remove'
+          Must ((Snapshot) -eq $clean) 'Remove restored the settings after the repair'
+
+          # The PC loses power, or setup is killed, halfway through.
+          $p = Start-Process publish/MemeBoard.exe -ArgumentList '--mic-setup', $guid -PassThru
+          $until = (Get-Date).AddSeconds(40)
+          while ((Snapshot) -eq $clean -and (Get-Date) -lt $until) { Start-Sleep -Milliseconds 50 }
+          Must ((Snapshot) -ne $clean) 'setup was caught halfway'
+          Stop-Process -Id $p.Id -Force
+          Run 0 '--mic-remove'
+          Must ((Snapshot) -eq $clean) 'Remove cleaned up a setup that was killed'
+          Must (-not (Leftovers)) 'and left no files or registrations'
+
+          Run 1 '--mic-setup', '{00000000-0000-0000-0000-000000000000}'
+          Run 0 '--mic-remove'
+          Must ((Snapshot) -eq $clean) 'everything is as it was at the start'
+          Must ((Get-Service audiosrv).Status -eq 'Running') 'Windows sound is running'
 
   build:
     runs-on: windows-latest
@@ -66,6 +150,8 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-dotnet@v4
         with: { dotnet-version: 10.0.x }
+      - run: ./effect/build.ps1
+        shell: pwsh
       - run: >
           dotnet publish src/MemeBoard.App -c Release -r win-x64 --self-contained -o publish
           -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true
@@ -83,7 +169,10 @@ jobs:
             Get-WinEvent -LogName Application -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List Message
             throw "Exit code $($p.ExitCode)"
           }
+      - name: TEMPORARY pictures in the log
+        shell: pwsh
+        run: Get-ChildItem window*.png | ForEach-Object { "PICTURE $($_.Name) " + [Convert]::ToBase64String([IO.File]::ReadAllBytes($_.FullName)) }
       - uses: actions/upload-artifact@v4
         with: { name: MemeBoard, path: publish/MemeBoard.exe }
       - uses: actions/upload-artifact@v4
-        with: { name: window-picture, path: window.png }
+        with: { name: window-picture, path: window*.png }

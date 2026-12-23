@@ -1,7 +1,8 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using MemeBoard.Core;
 
-namespace MicTrial;
+namespace MemeBoard.App.MicSetup;
 
 /// <param name="Problem">Why nothing could be recorded, or null.</param>
 public sealed record Hearing(string? Problem, double Before, double After)

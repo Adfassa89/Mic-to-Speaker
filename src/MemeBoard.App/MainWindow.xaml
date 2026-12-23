@@ -20,6 +20,7 @@
         <DockPanel Grid.Row="0">
             <ToggleButton x:Name="OnOff" DockPanel.Dock="Right" IsChecked="True" Width="120" Height="38" Margin="10,0,0,0"
                           Click="OnOnOff" ToolTip="Turns memes and hotkeys on or off. Your voice keeps working either way." />
+            <Button DockPanel.Dock="Right" Content="Microphone setup" Height="38" Padding="14,0" Margin="8,0,0,0" Click="OnMicSetup" />
             <Button DockPanel.Dock="Right" Content="Discord setup" Height="38" Padding="14,0" Click="OnDiscordHelp" />
             <StackPanel>
                 <StackPanel Orientation="Horizontal">
@@ -42,14 +43,14 @@
         <Border Grid.Row="2" Background="{StaticResource Panel}" CornerRadius="10" Padding="16,12" Margin="0,14,0,0">
             <Grid>
                 <Grid.ColumnDefinitions>
-                    <ColumnDefinition /><ColumnDefinition Width="14" /><ColumnDefinition /><ColumnDefinition Width="14" /><ColumnDefinition />
+                    <ColumnDefinition /><ColumnDefinition Width="14" /><ColumnDefinition x:Name="CableColumn" /><ColumnDefinition x:Name="CableGap" Width="14" /><ColumnDefinition />
                 </Grid.ColumnDefinitions>
                 <StackPanel>
                     <TextBlock Text="Your microphone" Foreground="{StaticResource Quiet}" FontSize="12" Margin="0,0,0,4" />
                     <ComboBox x:Name="MicBox" DisplayMemberPath="Name" HorizontalAlignment="Stretch" DropDownOpened="OnDevicesOpened" SelectionChanged="OnDeviceChanged" AutomationProperties.Name="Your microphone" />
                     <ProgressBar x:Name="VoiceBar" Height="4" Maximum="1" Margin="0,8,0,0" Foreground="{StaticResource Good}" AutomationProperties.Name="Voice level" />
                 </StackPanel>
-                <StackPanel Grid.Column="2">
+                <StackPanel x:Name="CablePanel" Grid.Column="2">
                     <TextBlock Text="Send to (for Discord)" Foreground="{StaticResource Quiet}" FontSize="12" Margin="0,0,0,4" />
                     <ComboBox x:Name="CableBox" DisplayMemberPath="Name" HorizontalAlignment="Stretch" DropDownOpened="OnDevicesOpened" SelectionChanged="OnDeviceChanged" AutomationProperties.Name="Send to" />
                 </StackPanel>

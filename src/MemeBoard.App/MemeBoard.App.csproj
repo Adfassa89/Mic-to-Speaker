@@ -15,8 +15,11 @@
     <PackageReference Include="NAudio.Core" Version="2.2.1" />
     <PackageReference Include="NAudio.Wasapi" Version="2.2.1" />
     <PackageReference Include="NAudio.Vorbis" Version="1.5.0" />
+    <PackageReference Include="System.ServiceProcess.ServiceController" Version="9.0.0" />
     <ProjectReference Include="../MemeBoard.Core/MemeBoard.Core.csproj" />
     <EmbeddedResource Include="Assets/Sounds/*.wav" LogicalName="%(Filename)" />
     <Resource Include="Assets/icon.ico" />
+    <!-- Built on Windows first by effect/build.ps1. Without it the app compiles but cannot set up a microphone. -->
+    <EmbeddedResource Include="../../effect/effect.dll" LogicalName="effect" Condition="Exists('../../effect/effect.dll')" />
   </ItemGroup>
 </Project>

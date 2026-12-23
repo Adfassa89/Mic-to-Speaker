@@ -1,8 +1,10 @@
 using System.Diagnostics;
+using System.Text;
 using System.Windows;
 using System.Windows.Media;
 using System.Windows.Media.Imaging;
 using System.Windows.Threading;
+using MemeBoard.App.MicSetup;
 
 namespace MemeBoard.App;
 
@@ -19,6 +21,23 @@ public partial class App : Application
         if (e.Args is ["--smoke", var picture, ..])
         {
             Smoke(picture, e.Args.ElementAtOrDefault(2));
+            return;
+        }
+
+        // The part that needs administrator permission. MemeBoard itself is already open, so this comes first.
+        if (e.Args is ["--mic-setup", var guid])
+        {
+            Work(r => Microphones.Connected().Find(m => m.Guid.Equals(guid, StringComparison.OrdinalIgnoreCase)) is { } mic && Installer.Attach(mic, r), save: true);
+            return;
+        }
+        if (e.Args is ["--mic-remove"])
+        {
+            Work(r => { Installer.Remove(r); return true; }, save: false);
+            return;
+        }
+        if (e.Args is ["--mic-check"])
+        {
+            Work(r => { r.Append(MicReport.Text()); return true; }, save: false);
             return;
         }
 
@@ -44,6 +63,20 @@ public partial class App : Application
             window.Activate();
         }), null, Timeout.Infinite, executeOnlyOnce: false);
     }
+
+    /// <summary>Runs without a window and ends with code 0 if it worked.</summary>
+    private static void Work(Func<StringBuilder, bool> job, bool save) => Task.Run(() =>
+    {
+        var report = new StringBuilder();
+        bool ok = false;
+        try { ok = job(report); }
+        catch (Exception x) { report.AppendLine($"Problem: {x.Message}"); }
+        try { if (save || !ok) Installer.SaveReport(report.ToString()); }
+        catch (Exception x) when (x is UnauthorizedAccessException or System.Security.SecurityException) { ok = false; }
+        Console.Out.Write(report);
+        Console.Out.Flush();
+        Environment.Exit(ok ? 0 : 1);
+    });
 
     private void OnUnexpected(object sender, DispatcherUnhandledExceptionEventArgs e)
     {
@@ -72,14 +105,23 @@ public partial class App : Application
         timer.Tick += (_, _) =>
         {
             timer.Stop();
-            var root = (FrameworkElement)window.Content;
-            var image = new RenderTargetBitmap((int)root.ActualWidth * 2, (int)root.ActualHeight * 2, 192, 192, PixelFormats.Pbgra32);
-            image.Render(root);
-            var png = new PngBitmapEncoder { Frames = { BitmapFrame.Create(image) } };
-            using (var file = File.Create(picture)) png.Save(file);
+            window.ShowForPicture();
+            Save(window, picture);
+            foreach (Window other in window.OwnedWindows) Save(other, Path.ChangeExtension(picture, null) + "-" + other.GetType().Name + ".png");
             window.Close();
             Shutdown(0);
         };
         timer.Start();
+
+        static void Save(Window w, string file)
+        {
+            w.UpdateLayout();
+            var root = (FrameworkElement)w.Content;
+            var image = new RenderTargetBitmap((int)root.ActualWidth * 2, (int)root.ActualHeight * 2, 192, 192, PixelFormats.Pbgra32);
+            image.Render(root);
+            var png = new PngBitmapEncoder { Frames = { BitmapFrame.Create(image) } };
+            using var stream = File.Create(file);
+            png.Save(stream);
+        }
     }
 }

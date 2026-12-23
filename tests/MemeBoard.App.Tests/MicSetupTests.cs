@@ -1,0 +1,29 @@
+using MemeBoard.App.MicSetup;
+
+public class MicSetupTests
+{
+    [Theory]
+    [InlineData(new int[0], null, false, false, MicStatus.NotSetUp)]
+    [InlineData(new[] { 7 }, null, false, false, MicStatus.NotSetUp)]
+    [InlineData(new[] { 6, 7 }, 6, false, true, MicStatus.Ready)]          // ours beside Microsoft's own effect
+    [InlineData(new[] { 1 }, 1, false, true, MicStatus.Ready)]             // ours is never "other software"
+    [InlineData(new[] { 6, 7 }, 6, false, false, MicStatus.Outdated)]
+    [InlineData(new[] { 6 }, 6, true, true, MicStatus.EnhancementsOff)]
+    [InlineData(new int[0], null, true, false, MicStatus.EnhancementsOff)]
+    [InlineData(new[] { 15 }, null, false, false, MicStatus.Occupied)]
+    [InlineData(new[] { 5, 6, 7 }, null, true, false, MicStatus.Occupied)]
+    public void StatusOfAMicrophone(int[] used, int? ourPlace, bool enhancementsOff, bool current, MicStatus expected) =>
+        Assert.Equal(expected, Installer.Decide(used, ourPlace, enhancementsOff, current));
+
+    [Fact]
+    public void AnUnknownMicrophoneIsNotSetUp() =>
+        Assert.Equal(MicStatus.NotSetUp, Installer.Status("{0.0.1.00000000}.{00000000-0000-0000-0000-000000000000}"));
+
+    [Fact]
+    public void BuildContainsTheEffect()
+    {
+        using var s = typeof(Installer).Assembly.GetManifestResourceStream("effect");
+        Assert.NotNull(s);
+        Assert.True(s.Length > 10_000);
+    }
+}

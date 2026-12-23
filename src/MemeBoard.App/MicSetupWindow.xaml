@@ -1,0 +1,25 @@
+<Window x:Class="MemeBoard.App.MicSetupWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Microphone setup" Width="600" SizeToContent="Height" ResizeMode="NoResize" WindowStartupLocation="CenterOwner"
+        Background="{StaticResource Page}" Foreground="{StaticResource Ink}" FontFamily="Segoe UI Variable Text, Segoe UI" FontSize="14">
+    <StackPanel Background="{StaticResource Page}">
+        <StackPanel Margin="24,20">
+            <TextBlock TextWrapping="Wrap">MemeBoard can add memes to your own microphone, so you don't need VB-Cable or any other program. Your voice keeps working even when MemeBoard is closed.</TextBlock>
+            <TextBlock Text="The microphone you use in Discord" Foreground="{StaticResource Quiet}" FontSize="12" Margin="0,16,0,4" />
+            <ComboBox x:Name="MicBox" DisplayMemberPath="Name" HorizontalAlignment="Stretch" SelectionChanged="OnMicChosen" AutomationProperties.Name="Microphone" />
+            <TextBlock x:Name="StatusText" TextWrapping="Wrap" FontWeight="SemiBold" Margin="0,14,0,0" AutomationProperties.LiveSetting="Polite" />
+            <TextBlock x:Name="DetailText" TextWrapping="Wrap" Foreground="{StaticResource Quiet}" Margin="0,4,0,0" AutomationProperties.LiveSetting="Polite" />
+            <StackPanel Orientation="Horizontal" Margin="0,16,0,0">
+                <Button x:Name="SetUpButton" Content="Set up" Background="{StaticResource Hot}" Foreground="{StaticResource CapInk}" FontWeight="Bold" Padding="24,9" Click="OnSetUp" />
+                <Button x:Name="TestButton" Content="Test" Padding="20,9" Margin="8,0,0,0" Click="OnTest" ToolTip="Records your microphone for three seconds and checks that a beep arrives. If you're in a call, friends will hear it." />
+                <Button x:Name="RemoveButton" Content="Remove from my microphone" Padding="16,9" Margin="8,0,0,0" Click="OnRemove" />
+            </StackPanel>
+            <DockPanel Margin="0,20,0,0">
+                <Button x:Name="CloseButton" DockPanel.Dock="Right" Content="Close" IsCancel="True" Padding="22,7" Click="OnClose" />
+                <Button x:Name="CopyButton" DockPanel.Dock="Right" Content="Copy report" Padding="14,7" Margin="0,0,8,0" Click="OnCopy" />
+                <Button x:Name="CableButton" Content="Use VB-Cable instead" Padding="14,7" HorizontalAlignment="Left" Click="OnUseCable" />
+            </DockPanel>
+        </StackPanel>
+    </StackPanel>
+</Window>

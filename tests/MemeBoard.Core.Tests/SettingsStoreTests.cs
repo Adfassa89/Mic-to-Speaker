@@ -25,6 +25,20 @@ public class SettingsStoreTests : IDisposable
     }
 
     [Fact]
+    public void SettingsFromBeforeRoutesKeepEverything()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(Path.Combine(_dir, "settings.json"),
+            """{"Sounds":[{"Id":"a","Name":"A","FileName":"a.mp3","Source":1,"Key":{"ScanCode":79,"Extended":false}}],"RemovedBuiltIns":[],"CableId":"c","MemeVolume":0.4}""");
+        var s = _store.Load();
+        Assert.Null(s.Route);
+        Assert.Equal((new HotKey(79, false), "c", 0.4f), (s.Sounds.Single().Key, s.CableId, s.MemeVolume));
+        s.Route = Route.InMic;
+        _store.Save(s);
+        Assert.Equal(Route.InMic, _store.Load().Route);
+    }
+
+    [Fact]
     public void FirstStartGivesDefaults()
     {
         var s = _store.Load();

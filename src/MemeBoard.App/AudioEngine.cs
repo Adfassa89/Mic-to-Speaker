@@ -1,15 +1,18 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using MemeBoard.App.MicSetup;
 using MemeBoard.Core;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 
 namespace MemeBoard.App;
 
-public enum EngineState { Reconnecting, Running, NoCable, NoMic, MicMissing, MicBlocked }
+public enum EngineState { Reconnecting, Running, NoCable, NoMic, MicMissing, MicBlocked, NeedsSetup, NeedsRepair, EnhancementsOff, MicOccupied }
 
 /// <summary>
-/// Sends voice and memes to the virtual cable, and memes alone to the user's headphones.
+/// Sends memes to the user's headphones and to Discord. On the InMic route they go to the effect on
+/// the user's microphone, and the voice never passes through here. On the Cable route, voice and
+/// memes go to VB-Cable. Only one route is open at a time, so memes are never sent twice.
 /// One supervisor thread opens and closes every device. When a device stops it is
 /// closed and tried again every two seconds, so unplugging a headset is harmless.
 /// </summary>
@@ -19,7 +22,7 @@ public sealed class AudioEngine : IDisposable
     private const int MicBufferMs = 60;
     private static readonly WaveFormat Format = WaveFormat.CreateIeeeFloatWaveFormat(SoundLoader.SampleRate, 2);
 
-    private sealed record Wanted(string? MicId, string? CableId, string? MonitorId);
+    private sealed record Wanted(Route Route, string? MicId, string? CableId, string? MonitorId);
 
     /// <summary>One open device. Failed is set by the audio thread and handled by the supervisor.</summary>
     private sealed class Link(string deviceId, MMDevice device, IDisposable stream)
@@ -35,12 +38,14 @@ public sealed class AudioEngine : IDisposable
 
     private readonly MicBuffer _voice = new(SoundLoader.SampleRate * 2 * MicBufferMs / 1000);
     private readonly Mixer _cableMix;
-    private readonly Mixer _monitorMix = new(null);
+    private readonly Mixer _monitorMix = new(null), _micMix = new(null);
     private readonly AutoResetEvent _wake = new(false);
     private Thread? _supervisor;
     private volatile Wanted? _wanted;
     private volatile bool _stopping;
     private Link? _mic, _cable, _monitor; // changed by the supervisor only
+    private MemeFeed? _feed;                  // same
+    private volatile bool _paused, _allClosed;
     private volatile EngineState _state = EngineState.Reconnecting;
     private volatile bool _cableIsOutput, _headphonesMissing;
     private volatile bool _hearMemes = true;
@@ -80,15 +85,15 @@ public sealed class AudioEngine : IDisposable
     public float MemeVolume
     {
         get => _cableMix.MemeVolume;
-        set => _cableMix.MemeVolume = _monitorMix.MemeVolume = value;
+        set => _cableMix.MemeVolume = _monitorMix.MemeVolume = _micMix.MemeVolume = value;
     }
 
-    public bool IsPlaying => _cableMix.IsPlaying || _monitorMix.IsPlaying;
+    public bool IsPlaying => _cableMix.IsPlaying || _monitorMix.IsPlaying || _micMix.IsPlaying;
 
     /// <summary>Chooses the devices. Null means "pick a sensible one". Call again to change them.</summary>
-    public void Start(string? micId, string? cableId, string? monitorId)
+    public void Start(Route route, string? micId, string? cableId, string? monitorId)
     {
-        _wanted = new Wanted(micId, cableId, monitorId);
+        _wanted = new Wanted(route, micId, cableId, monitorId);
         if (_supervisor is null)
         {
             _supervisor = new Thread(Supervise) { IsBackground = true, Name = "Audio supervisor" };
@@ -97,10 +102,26 @@ public sealed class AudioEngine : IDisposable
         _wake.Set();
     }
 
+    /// <summary>Lets go of every device and file, because microphone setup restarts Windows' sound. False if that took too long.</summary>
+    public Task<bool> Pause()
+    {
+        _allClosed = false;
+        _paused = true;
+        _wake.Set();
+        return Task.Run(() => SpinWait.SpinUntil(() => _allClosed, TimeSpan.FromSeconds(10)));
+    }
+
+    public void Resume()
+    {
+        _paused = false;
+        _wake.Set();
+    }
+
     public void Play(string id, float[] samples)
     {
         // A sound sent to a closed device would never finish.
         if (Volatile.Read(ref _cable) is not null) _cableMix.Play(id, samples);
+        if (Volatile.Read(ref _feed) is not null) _micMix.Play(id, samples);
         if (Volatile.Read(ref _monitor) is not null && _hearMemes) _monitorMix.Play(id, samples);
     }
 
@@ -108,6 +129,7 @@ public sealed class AudioEngine : IDisposable
     {
         _cableMix.StopAll();
         _monitorMix.StopAll();
+        _micMix.StopAll();
     }
 
     public void Dispose()
@@ -121,13 +143,35 @@ public sealed class AudioEngine : IDisposable
     {
         while (!_stopping)
         {
+            if (_paused)
+            {
+                CloseAll();
+                _allClosed = true;
+                _wake.WaitOne();
+                continue;
+            }
             try { Refresh(_wanted!); }
             catch (Exception e) { Debug.WriteLine(e); } // tried again in two seconds
             _wake.WaitOne(TimeSpan.FromSeconds(2));
         }
+        CloseAll();
+    }
+
+    private void CloseAll()
+    {
         Close(ref _mic);
         Close(ref _cable);
         Close(ref _monitor);
+        CloseFeed();
+        StopAll();
+    }
+
+    private void CloseFeed()
+    {
+        var old = _feed;
+        Volatile.Write(ref _feed, null);
+        old?.Dispose();
+        _micMix.StopAll();
     }
 
     private void Refresh(Wanted w)
@@ -141,6 +185,24 @@ public sealed class AudioEngine : IDisposable
         string? cable = Choose(w.CableId, allOutputs, null) ?? Devices.FindCable(allOutputs)?.Id;
         string? mic = w.MicId is null ? Devices.PickMic(mics, Devices.DefaultMics())?.Id : Choose(w.MicId, mics, null);
         string? monitor = w.MonitorId is null ? Choose(null, outputs, defaultOutput) : Choose(w.MonitorId, outputs, null);
+
+        if (w.Route == Route.InMic)
+        {
+            Close(ref _mic);
+            Close(ref _cable);
+            _cableMix.StopAll();
+            _voice.Clear();
+            if (w.MicId is not null) mic = Choose(w.MicId, Devices.AllMics(), null); // nothing is recorded here, so any microphone is safe
+            var status = mic is null ? MicStatus.NotSetUp : Installer.Status(mic);
+            if (status != MicStatus.Ready) CloseFeed();
+            else if (_feed is null)
+                try { Volatile.Write(ref _feed, new MemeFeed(mixer: _micMix)); }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Debug.WriteLine(e); } // tried again in two seconds
+            Sync(ref _monitor, monitor, id => OpenOutput(id, _monitorMix), _monitorMix.StopAll);
+            SetState(DecideInMic(mics.Count > 0 || mic is not null, mic is not null, status, _feed is not null), cableIsOutput: false, headphonesMissing: monitor is null);
+            return;
+        }
+        CloseFeed();
 
         // Voice must never go to the user's own speakers, so only a virtual cable is accepted.
         if (cable is not null && !allOutputs.Exists(d => d.Id == cable && Devices.IsVirtualCable(d.Name))) cable = null;
@@ -162,6 +224,21 @@ public sealed class AudioEngine : IDisposable
         : micBlocked ? EngineState.MicBlocked
         : cableOpen && micOpen ? EngineState.Running
         : EngineState.Reconnecting;
+
+    public static EngineState DecideInMic(bool anyMic, bool micFound, MicStatus status, bool feedOpen) =>
+        !anyMic ? EngineState.NoMic
+        : !micFound ? EngineState.MicMissing
+        : status switch
+        {
+            MicStatus.NotSetUp => EngineState.NeedsSetup,
+            MicStatus.Outdated => EngineState.NeedsRepair,
+            MicStatus.EnhancementsOff => EngineState.EnhancementsOff,
+            MicStatus.Occupied => EngineState.MicOccupied,
+            _ => feedOpen ? EngineState.Running : EngineState.Reconnecting,
+        };
+
+    /// <summary>Someone who already uses VB-Cable keeps a working setup until they choose.</summary>
+    public static Route ChooseRoute(Route? saved, bool cableInstalled) => saved ?? (cableInstalled ? Route.Cable : Route.InMic);
 
     /// <summary>Windows' privacy settings answer "access denied".</summary>
     private static bool IsBlocked(Exception? e) => e is UnauthorizedAccessException || e?.HResult == unchecked((int)0x80070005);

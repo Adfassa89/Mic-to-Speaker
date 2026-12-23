@@ -1,4 +1,4 @@
-namespace MicTrial;
+namespace MemeBoard.Core;
 
 /// <summary>The test beep, and how to recognise it in a recording. Everything is mono at 48 kHz.</summary>
 public static class Tone

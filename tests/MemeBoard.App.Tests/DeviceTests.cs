@@ -1,4 +1,6 @@
 using MemeBoard.App;
+using MemeBoard.App.MicSetup;
+using MemeBoard.Core;
 
 public class DeviceTests
 {
@@ -40,12 +42,33 @@ public class DeviceTests
     public void StateSaysWhatIsWrong(bool cableFound, bool cableOpen, bool anyMic, bool micFound, bool micOpen, bool micBlocked, EngineState expected) =>
         Assert.Equal(expected, AudioEngine.Decide(cableFound, cableOpen, anyMic, micFound, micOpen, micBlocked));
 
+    [Theory]
+    [InlineData(false, false, MicStatus.NotSetUp, false, EngineState.NoMic)]
+    [InlineData(true, false, MicStatus.NotSetUp, false, EngineState.MicMissing)]
+    [InlineData(true, true, MicStatus.NotSetUp, false, EngineState.NeedsSetup)]
+    [InlineData(true, true, MicStatus.Outdated, false, EngineState.NeedsRepair)]
+    [InlineData(true, true, MicStatus.EnhancementsOff, false, EngineState.EnhancementsOff)]
+    [InlineData(true, true, MicStatus.Occupied, false, EngineState.MicOccupied)]
+    [InlineData(true, true, MicStatus.Ready, false, EngineState.Reconnecting)]
+    [InlineData(true, true, MicStatus.Ready, true, EngineState.Running)]
+    public void StateOfTheInMicRoute(bool anyMic, bool micFound, MicStatus status, bool feedOpen, EngineState expected) =>
+        Assert.Equal(expected, AudioEngine.DecideInMic(anyMic, micFound, status, feedOpen));
+
+    [Fact]
+    public void CableUsersKeepTheirSetupUntilTheyChoose()
+    {
+        Assert.Equal(Route.Cable, AudioEngine.ChooseRoute(null, true));
+        Assert.Equal(Route.InMic, AudioEngine.ChooseRoute(null, false));
+        Assert.Equal(Route.InMic, AudioEngine.ChooseRoute(Route.InMic, true));
+        Assert.Equal(Route.Cable, AudioEngine.ChooseRoute(Route.Cable, false));
+    }
+
     [Fact]
     public void StartWithoutDevicesDoesNotThrow()
     {
         if (Devices.FindCable(Devices.AllOutputs()) is not null) return; // a real PC with VB-Cable
         using var e = new AudioEngine();
-        e.Start(null, null, null);
+        e.Start(Route.Cable, null, null, null);
         Assert.True(SpinWait.SpinUntil(() => e.State == EngineState.NoCable, 10_000));
         e.Play("x", new float[100]);
         e.StopAll();

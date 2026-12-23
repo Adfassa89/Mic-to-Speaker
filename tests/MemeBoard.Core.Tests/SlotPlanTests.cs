@@ -1,4 +1,4 @@
-using MicTrial;
+using MemeBoard.Core;
 
 public class SlotPlanTests
 {

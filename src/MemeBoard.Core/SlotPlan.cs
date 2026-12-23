@@ -1,4 +1,4 @@
-namespace MicTrial;
+namespace MemeBoard.Core;
 
 /// <summary>
 /// Windows has numbered places where a sound effect can be attached to a microphone:

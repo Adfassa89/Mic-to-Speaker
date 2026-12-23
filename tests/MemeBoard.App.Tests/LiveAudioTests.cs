@@ -1,5 +1,8 @@
 using System.Diagnostics;
+using System.Text;
 using MemeBoard.App;
+using MemeBoard.App.MicSetup;
+using MemeBoard.Core;
 using NAudio.CoreAudioApi;
 using NAudio.Wave;
 using Xunit.Abstractions;
@@ -63,12 +66,68 @@ public class LiveAudioTests(ITestOutputHelper output)
         return Stopwatch.GetElapsedTime(start, heardAt).TotalMilliseconds;
     }
 
+    /// <summary>The cable's output stands in for a real microphone here.</summary>
+    [Fact]
+    public async Task MemeReachesTheMicrophoneThroughTheEffect()
+    {
+        if (Off) return;
+        string id;
+        using (var d = CableOutput()) id = d.ID;
+        var report = new StringBuilder();
+        Assert.True(Installer.Attach(Microphones.Connected().Find(m => m.EndpointId == id)!, report), report.ToString());
+        try
+        {
+            using (var engine = new AudioEngine { MemeVolume = 1f })
+            {
+                engine.Start(Route.InMic, id, null, null);
+                Assert.True(SpinWait.SpinUntil(() => engine.State == EngineState.Running, 10_000), $"State is {engine.State}.");
+                double delay = PlayUntilHeard(engine, out float loudest);
+                output.WriteLine($"In the microphone: delay {delay:0} ms, loudest {loudest:0.00}");
+                Assert.InRange(loudest, 0.3f, 0.7f);
+                Assert.InRange(delay, 0, 250);
+
+                // Two sounds at once, then Stop all.
+                float peak = 0;
+                using var device = CableOutput();
+                using (new MicCapture(device, Format, 20, s => { foreach (float x in s) peak = Math.Max(peak, Math.Abs(x)); }, () => { }))
+                {
+                    engine.Play("a", Tone(5));
+                    engine.Play("b", Tone(5));
+                    Thread.Sleep(600);
+                    Assert.InRange(peak, 0.75f, 1f);
+                    engine.StopAll();
+                    Thread.Sleep(150);
+                    peak = 0;
+                    Thread.Sleep(500);
+                    Assert.Equal(0, peak);
+
+                    // Setup closes everything and opens it again.
+                    Assert.True(await engine.Pause());
+                    engine.Play("ignored", Tone(1));
+                    Assert.False(engine.IsPlaying);
+                    engine.Resume();
+                    Assert.True(SpinWait.SpinUntil(() => { engine.Play("c", Tone(5)); Thread.Sleep(200); return peak > 0.3f; }, 10_000));
+
+                    // Closing MemeBoard in the middle of a sound: the recording goes on, the sound ends.
+                    engine.Dispose();
+                    Thread.Sleep(200);
+                    peak = 0;
+                    Thread.Sleep(500);
+                    Assert.Equal(0, peak);
+                }
+            }
+        }
+        finally { Installer.Remove(report); }
+        Assert.Equal(MicStatus.NotSetUp, Installer.Status(id));
+        output.WriteLine(report.ToString());
+    }
+
     [Fact]
     public void MemeReachesTheVirtualMicrophoneAndSurvivesLosingEveryDevice()
     {
         if (Off) return;
         using var engine = new AudioEngine { MemeVolume = 1f };
-        engine.Start(null, null, null);
+        engine.Start(MemeBoard.Core.Route.Cable, null, null, null);
         Thread.Sleep(3000);
         Assert.NotEqual(EngineState.NoCable, engine.State);
 

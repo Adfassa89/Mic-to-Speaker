@@ -21,11 +21,12 @@ public sealed class MemeFeed : IDisposable
     private readonly Thread _thread;
     private volatile bool _stopping;
 
-    public Mixer Mixer { get; } = new(null);
+    public Mixer Mixer { get; }
 
     /// <summary>Throws an <see cref="IOException"/> or <see cref="UnauthorizedAccessException"/> if the effect is not set up.</summary>
-    public MemeFeed(string path = FilePath)
+    public MemeFeed(string path = FilePath, Mixer? mixer = null)
     {
+        Mixer = mixer ?? new Mixer(null);
         using (var stream = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.ReadWrite | FileShare.Delete))
         {
             if (stream.Length != FileSize) throw new InvalidDataException("The shared sound file has the wrong size.");

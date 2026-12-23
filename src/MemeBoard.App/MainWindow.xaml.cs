@@ -12,7 +12,6 @@ namespace MemeBoard.App;
 
 public partial class MainWindow : Window
 {
-    private const string CableUrl = "https://vb-audio.com/Cable/";
     private const string TalkKeyTarget = "talk-key", StopKeyTarget = "stop-key";
     private static readonly HotKey Escape = new(0x01, false);
     private static readonly AudioDevice Automatic = new("", "Automatic");
@@ -30,6 +29,8 @@ public partial class MainWindow : Window
     private readonly DispatcherTimer _tick, _saveSoon;
     private readonly KeyCapture _capture = new(); // waits for a sound's key, or for one of the two targets above
     private DiscordHelpWindow? _help;
+    private MicSetupWindow? _micSetup;
+    private Route _route;
     private bool _renaming;
     private int _stopCount;
     private bool _loading = true;
@@ -64,6 +65,8 @@ public partial class MainWindow : Window
         Hear.IsChecked = _settings.HearMemes;
         HoldTalk.IsChecked = _settings.HoldTalkKey;
         FillDevices();
+        _route = AudioEngine.ChooseRoute(_settings.Route, cableInstalled: CableBox.Items.Count > 1);
+        ShowRoute();
         _loading = false;
 
         _engine.MemeVolume = _settings.MemeVolume;
@@ -82,6 +85,16 @@ public partial class MainWindow : Window
         var keys = new RawKeyListener((HwndSource)PresentationSource.FromVisual(this)!);
         keys.Down += OnKeyDownAnywhere;
         keys.Up += OnKeyUpAnywhere;
+    }
+
+    protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
+    {
+        if (_micSetup is { } setup)
+        {
+            setup.Close();
+            e.Cancel = _micSetup is not null; // it stays open while it changes the microphone
+        }
+        base.OnClosing(e);
     }
 
     protected override void OnClosed(EventArgs e)
@@ -414,41 +427,67 @@ public partial class MainWindow : Window
         Save();
     }
 
-    private void StartEngine() => _engine.Start(_settings.MicId, _settings.CableId, _settings.MonitorId);
+    private void StartEngine() => _engine.Start(_route, _settings.MicId, _settings.CableId, _settings.MonitorId);
 
     private void ShowState()
     {
-        var (text, colour) = _engine.State switch
-        {
-            EngineState.Running when _engine.HeadphonesMissing => ("Friends hear you, but your headphones aren't connected", "Warn"),
-            EngineState.Running => ("Ready: friends hear you and your memes", "Good"),
-            EngineState.NoCable => ("Almost there: the virtual microphone is missing", "Warn"),
-            EngineState.NoMic => ("No microphone found. Plug one in", "Warn"),
-            EngineState.MicMissing => ("Your microphone isn't connected. Plug it in or choose another", "Warn"),
-            EngineState.MicBlocked => ("Windows is blocking your microphone", "Warn"),
-            _ => ("Connecting to your sound devices…", "Warn"),
-        };
+        var (text, colour) = Messages.Status(_engine.State, _engine.HeadphonesMissing);
         StatusText.Text = text;
         Dot.Fill = (Brush)FindResource(colour);
 
-        (string Text, string Button, string Target)? help = _engine.State switch
-        {
-            EngineState.NoCable => ("Discord needs a free virtual microphone called VB-Cable. Install it as administrator, restart your PC, then open MemeBoard again.",
-                "Open download page", CableUrl),
-            EngineState.MicBlocked => ("In Windows' privacy settings, turn on Microphone access and “Let desktop apps access your microphone”.",
-                "Open privacy settings", "ms-settings:privacy-microphone"),
-            _ when _engine.CableIsWindowsOutput => ("Windows is playing all PC sound into the virtual microphone, so friends may hear themselves. Set your headphones as the Windows output.",
-                "Open sound settings", "ms-settings:sound"),
-            _ => null,
-        };
-        Banner.Visibility = help is null ? Visibility.Collapsed : Visibility.Visible;
-        if (help is not { } h) return;
-        BannerText.Text = h.Text;
-        BannerButton.Content = h.Button;
-        BannerButton.Tag = h.Target;
+        var banner = Messages.Banner(_engine.State, _engine.CableIsWindowsOutput);
+        Banner.Visibility = banner is null ? Visibility.Collapsed : Visibility.Visible;
+        if (banner is null) return;
+        BannerText.Text = banner.Text;
+        BannerButton.Content = banner.Button;
+        BannerButton.Tag = banner.Target;
     }
 
-    private void OnBannerButton(object sender, RoutedEventArgs e) => Open((string)BannerButton.Tag);
+    private void OnBannerButton(object sender, RoutedEventArgs e)
+    {
+        if (BannerButton.Tag is Messages.SetupTarget) ShowMicSetup();
+        else Open((string)BannerButton.Tag);
+    }
+
+    /// <summary>Hides what only VB-Cable needs: its device list and the voice level.</summary>
+    private void ShowRoute()
+    {
+        var cableOnly = _route == Route.Cable ? Visibility.Visible : Visibility.Collapsed;
+        CablePanel.Visibility = VoiceBar.Visibility = cableOnly;
+        CableColumn.Width = _route == Route.Cable ? new GridLength(1, GridUnitType.Star) : new GridLength(0);
+        CableGap.Width = new GridLength(_route == Route.Cable ? 14 : 0);
+    }
+
+    private void ChooseRoute(Route route, string? micId)
+    {
+        _settings.Route = _route = route;
+        _settings.MicId = micId;
+        FillDevices();
+        ShowRoute();
+        StartEngine();
+        Save();
+        _help?.Close(); // its steps may no longer be right
+    }
+
+    /// <summary>The microphone in use, also when the choice is "Automatic".</summary>
+    private AudioDevice? CurrentMic()
+    {
+        var mics = Devices.Mics();
+        return _settings.MicId is { } id ? mics.Find(m => m.Id == id) : Devices.PickMic(mics, Devices.DefaultMics());
+    }
+
+    private void OnMicSetup(object sender, RoutedEventArgs e) => ShowMicSetup();
+
+    private void ShowMicSetup()
+    {
+        if (_micSetup is null)
+        {
+            _micSetup = new MicSetupWindow(_engine, CurrentMic()?.Id, ChooseRoute) { Owner = this };
+            _micSetup.Closed += (_, _) => _micSetup = null;
+            _micSetup.Show();
+        }
+        _micSetup.Activate();
+    }
 
     private void OnDiscordHelp(object sender, RoutedEventArgs e) => ShowHelp();
 
@@ -457,7 +496,7 @@ public partial class MainWindow : Window
     {
         if (_help is null)
         {
-            _help = new DiscordHelpWindow { Owner = this };
+            _help = new DiscordHelpWindow(_route, CurrentMic()?.Name) { Owner = this };
             _help.Closed += (_, _) => _help = null;
             _help.Show();
         }
@@ -500,6 +539,13 @@ public partial class MainWindow : Window
     {
         try { Process.Start(new ProcessStartInfo(target) { UseShellExecute = true })?.Dispose(); }
         catch (System.ComponentModel.Win32Exception) { Say($"I couldn't open {target}. Please open it yourself."); }
+    }
+
+    /// <summary>For the automatic build check: opens the two help windows.</summary>
+    public void ShowForPicture()
+    {
+        ShowMicSetup();
+        ShowHelp();
     }
 
     // ---- Saving ----

@@ -8,7 +8,9 @@ public sealed record AudioDevice(string Id, string Name);
 public static class Devices
 {
     /// <summary>Real microphones. The cable is left out because recording it would loop the sound back.</summary>
-    public static List<AudioDevice> Mics() => [.. List(DataFlow.Capture).Where(d => !IsVirtualCable(d.Name))];
+    public static List<AudioDevice> Mics() => [.. AllMics().Where(d => !IsVirtualCable(d.Name))];
+
+    public static List<AudioDevice> AllMics() => List(DataFlow.Capture);
 
     /// <summary>Real speakers and headphones.</summary>
     public static List<AudioDevice> Outputs() => [.. AllOutputs().Where(d => !IsVirtualCable(d.Name))];
