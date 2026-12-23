@@ -85,6 +85,7 @@ jobs:
           Trial 0 '--attach', $guid
           Must ((Snapshot) -ne $clean) 'the effect is attached'
           Trial 0 '--check'
+          Must ((Get-Content out.txt -Raw) -match 'the trial is on for this microphone') 'Check only recognises its own effect'
           Trial 0 '--attach', $guid
           Trial 0 '--remove'
           Must ((Snapshot) -eq $clean) 'Remove restored the microphone settings exactly'

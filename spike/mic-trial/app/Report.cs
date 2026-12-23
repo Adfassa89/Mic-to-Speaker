@@ -19,7 +19,8 @@ public static class Report
             foreach (var (slot, name) in effects) r.AppendLine($"  Place {slot} is used by: {name}");
             if (effects.Count == 0) r.AppendLine("  No other sound software uses it.");
             if (off) r.AppendLine("  Audio enhancements are OFF. Turn them on in Windows sound settings first.");
-            r.AppendLine(off || order.Length == 0 ? "  Result: can't be tried as it is." : $"  Result: can be tried (places {string.Join(", ", order)}).");
+            if (Installer.Attached()?.Guid == mic.Guid) r.AppendLine("  Result: the trial is on for this microphone.");
+            else r.AppendLine(off || order.Length == 0 ? "  Result: can't be tried as it is." : $"  Result: can be tried (places {string.Join(", ", order)}).");
         }
         return r.ToString();
     }
