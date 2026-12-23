@@ -80,7 +80,7 @@ public class LiveAudioTests(ITestOutputHelper output)
             using (var engine = new AudioEngine { MemeVolume = 1f })
             {
                 engine.Start(Route.InMic, id, null, null);
-                Assert.True(SpinWait.SpinUntil(() => engine.State == EngineState.Running, 10_000), $"State is {engine.State}.");
+                Assert.True(SpinWait.SpinUntil(() => engine.State == EngineState.Running, 10_000), $"State is {engine.State}. {engine.LastProblem}");
                 double delay = PlayUntilHeard(engine, out float loudest);
                 output.WriteLine($"In the microphone: delay {delay:0} ms, loudest {loudest:0.00}");
                 Assert.InRange(loudest, 0.3f, 0.7f);

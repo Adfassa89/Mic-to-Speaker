@@ -146,7 +146,8 @@ public partial class MicSetupWindow
     {
         try
         {
-            Clipboard.SetText(MicReport.Text() + "\n--- Last setup ---\n" + Installer.LastReport());
+            Clipboard.SetText(MicReport.Text() + "\n--- Last setup ---\n" + Installer.LastReport()
+                + $"\n--- MemeBoard ---\nState: {_engine.State}\nLast problem: {_engine.LastProblem}");
             DetailText.Text = "Report copied. Paste it into a message.";
         }
         catch (System.Runtime.InteropServices.COMException) { DetailText.Text = "The clipboard is busy. Try again."; }

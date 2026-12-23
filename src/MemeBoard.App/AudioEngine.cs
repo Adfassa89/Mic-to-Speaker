@@ -45,6 +45,7 @@ public sealed class AudioEngine : IDisposable
     private volatile bool _stopping;
     private Link? _mic, _cable, _monitor; // changed by the supervisor only
     private MemeFeed? _feed;                  // same
+    private volatile Exception? _lastProblem;
     private volatile bool _paused, _allClosed;
     private volatile EngineState _state = EngineState.Reconnecting;
     private volatile bool _cableIsOutput, _headphonesMissing;
@@ -54,6 +55,9 @@ public sealed class AudioEngine : IDisposable
     public AudioEngine() => _cableMix = new Mixer(_voice);
 
     public EngineState State => _state;
+
+    /// <summary>The latest hidden error, for the report a user can copy.</summary>
+    public Exception? LastProblem => _lastProblem;
 
     /// <summary>True when Windows plays all PC sound into the cable, which friends would hear.</summary>
     public bool CableIsWindowsOutput => _cableIsOutput;
@@ -151,7 +155,7 @@ public sealed class AudioEngine : IDisposable
                 continue;
             }
             try { Refresh(_wanted!); }
-            catch (Exception e) { Debug.WriteLine(e); } // tried again in two seconds
+            catch (Exception e) { _lastProblem = e; } // tried again in two seconds
             _wake.WaitOne(TimeSpan.FromSeconds(2));
         }
         CloseAll();
@@ -197,7 +201,7 @@ public sealed class AudioEngine : IDisposable
             if (status != MicStatus.Ready) CloseFeed();
             else if (_feed is null)
                 try { Volatile.Write(ref _feed, new MemeFeed(mixer: _micMix)); }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException) { Debug.WriteLine(e); } // tried again in two seconds
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidDataException) { _lastProblem = e; } // tried again in two seconds
             Sync(ref _monitor, monitor, id => OpenOutput(id, _monitorMix), _monitorMix.StopAll);
             SetState(DecideInMic(mics.Count > 0 || mic is not null, mic is not null, status, _feed is not null), cableIsOutput: false, headphonesMissing: monitor is null);
             return;
