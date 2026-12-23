@@ -3,6 +3,7 @@ name: Build MemeBoard
 on:
   push:
     branches: [main, "claude/**"]
+    paths-ignore: ["spike/**", ".github/workflows/spike-*", "docs/**"]
   workflow_dispatch:
 
 permissions:

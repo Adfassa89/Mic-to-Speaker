@@ -1,0 +1,49 @@
+name: Spike - memes inside the real microphone
+
+on:
+  push:
+    branches: ["claude/**"]
+    paths: ["spike/**", ".github/workflows/spike-mic-effect.yml"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    defaults:
+      run: { shell: pwsh, working-directory: spike/mic-effect }
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the effect and the probe
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && cl /nologo /EHsc /O2 /MT /LD effect.cpp effect.def ole32.lib && cl /nologo /EHsc /O2 /MT probe.cpp ole32.lib"
+          if ($LASTEXITCODE) { exit 1 }
+      - name: Install a stand-in microphone on this temporary machine
+        run: |
+          Invoke-WebRequest https://download.vb-audio.com/Download_CABLE/VBCABLE_Driver_Pack43.zip -OutFile cable.zip
+          Expand-Archive cable.zip cable
+          $store = New-Object System.Security.Cryptography.X509Certificates.X509Store 'TrustedPublisher', 'LocalMachine'
+          $store.Open('ReadWrite')
+          Get-ChildItem cable -Filter *.cat | ForEach-Object { $c = (Get-AuthenticodeSignature $_.FullName).SignerCertificate; if ($c) { $store.Add($c) } }
+          $store.Close()
+          Start-Service audiosrv
+          $p = Start-Process cable/VBCABLE_Setup_x64.exe -ArgumentList '-i','-h' -PassThru
+          if (-not $p.WaitForExit(90000)) { $p.Kill(); throw 'setup did not finish' }
+          foreach ($root in 'HKLM:', 'HKCU:') { foreach ($key in 'microphone', 'microphone\NonPackaged') {
+            $path = "$root\SOFTWARE\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\$key"
+            New-Item $path -Force -ErrorAction SilentlyContinue | Out-Null
+            Set-ItemProperty $path Value Allow } }
+          Restart-Service camsvc -Force -ErrorAction SilentlyContinue
+          Start-Sleep 5
+      - name: Test
+        run: |
+          "=== Without the effect"; ./probe default
+          "=== With the effect"; ./attach.ps1 on
+          foreach ($m in 'default', 'voicechat', 'raw') { ./probe $m }
+          "=== Trace from inside Windows' sound engine"; Get-Content C:\ProgramData\MemeBoardSpike\trace.txt -ErrorAction SilentlyContinue
+          "=== Removed again"; ./attach.ps1 off; ./probe default
+          "=== Windows log"; Get-WinEvent -LogName Application -MaxEvents 40 -ErrorAction SilentlyContinue | Where-Object { $_.Message -match 'audiodg|Spike' } | Format-List TimeCreated, Message
+          exit 0

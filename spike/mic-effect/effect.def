@@ -1,0 +1,4 @@
+LIBRARY effect
+EXPORTS
+    DllGetClassObject PRIVATE
+    DllCanUnloadNow PRIVATE
