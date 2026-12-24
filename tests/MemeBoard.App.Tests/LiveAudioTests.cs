@@ -16,8 +16,8 @@ public class LiveAudioTests(ITestOutputHelper output)
     static readonly WaveFormat Format = WaveFormat.CreateIeeeFloatWaveFormat(48000, 2);
     static bool Off => Environment.GetEnvironmentVariable("MEMEBOARD_LIVE_AUDIO") != "1";
 
-    static float[] Tone(double seconds) =>
-        [.. Enumerable.Range(0, (int)(48000 * seconds)).SelectMany(i => { float x = 0.5f * MathF.Sin(i * 0.0576f); return new[] { x, x }; })];
+    static float[] Tone(double seconds, float pitch = 1) =>
+        [.. Enumerable.Range(0, (int)(48000 * seconds)).SelectMany(i => { float x = 0.5f * MathF.Sin(i * 0.0576f * pitch); return new[] { x, x }; })];
 
     static MMDevice CableOutput()
     {
@@ -91,15 +91,19 @@ public class LiveAudioTests(ITestOutputHelper output)
                 using var device = CableOutput();
                 using (new MicCapture(device, Format, 20, s => { foreach (float x in s) peak = Math.Max(peak, Math.Abs(x)); }, () => { }))
                 {
-                    engine.Play("a", Tone(5));
-                    engine.Play("b", Tone(5));
-                    Thread.Sleep(600);
-                    Assert.InRange(peak, 0.75f, 1f);
-                    engine.StopAll();
-                    Thread.Sleep(150);
-                    peak = 0;
-                    Thread.Sleep(500);
-                    Assert.Equal(0, peak);
+                    float[] low = Tone(5), high = Tone(5, 1.27f); // two equal tones could cancel each other out
+                    for (int round = 0; round < 10; round++)
+                    {
+                        engine.Play("a", low);
+                        engine.Play("b", high);
+                        Thread.Sleep(500);
+                        Assert.InRange(peak, 0.75f, 1f);
+                        engine.StopAll();
+                        Thread.Sleep(150);
+                        peak = 0;
+                        Thread.Sleep(250);
+                        Assert.Equal(0, peak);
+                    }
 
                     // Setup closes everything and opens it again.
                     Assert.True(await engine.Pause());
