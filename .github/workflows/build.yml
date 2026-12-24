@@ -186,6 +186,10 @@ jobs:
             Get-WinEvent -LogName Application -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List Message
             throw "Exit code $($p.ExitCode)"
           }
+      - name: Print the effect, so the app can also be packed outside GitHub
+        shell: pwsh
+        run: |
+          "EFFECT " + [Convert]::ToBase64String([IO.File]::ReadAllBytes("$pwd/effect/effect.dll"))
       - uses: actions/upload-artifact@v4
         with: { name: MemeBoard, path: publish/MemeBoard.exe }
       - uses: actions/upload-artifact@v4
